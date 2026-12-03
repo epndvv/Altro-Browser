@@ -1,0 +1,99 @@
+import { applyTheme, clearHistory, history, paletteOpen, theme } from "../../store/app";
+import { Icon } from "../ui/Icon";
+
+const hotkeys = [
+  ["Ctrl+T", "Новая вкладка"],
+  ["Ctrl+W", "Закрыть вкладку"],
+  ["Ctrl+L", "Адресная строка"],
+  ["Ctrl+K", "Командная палитра"],
+  ["Ctrl+D", "Закладка"],
+  ["Ctrl+H", "История"],
+  ["Ctrl+J", "Загрузки"],
+  ["Ctrl+R", "Обновить"],
+  ["Alt+← / →", "Назад / вперёд"],
+];
+
+export function SettingsPage() {
+  return (
+    <main class="internal-page">
+      <div class="internal-inner settings">
+        <div class="internal-heading">
+          <Icon name="command" size={20} />
+          <h1>Настройки</h1>
+        </div>
+
+        <section class="settings-section">
+          <h2>Внешний вид</h2>
+          <div class="settings-row">
+            <span>
+              <strong>Тема</strong>
+              <small>Только нейтральные тона</small>
+            </span>
+            <div class="segmented">
+              <button
+                type="button"
+                class={theme.value === "dark" ? "is-on" : ""}
+                onClick={() => applyTheme("dark")}
+              >
+                <Icon name="moon" size={13} /> Тёмная
+              </button>
+              <button
+                type="button"
+                class={theme.value === "light" ? "is-on" : ""}
+                onClick={() => applyTheme("light")}
+              >
+                <Icon name="sun" size={13} /> Светлая
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section class="settings-section">
+          <h2>Данные</h2>
+          <div class="settings-row">
+            <span>
+              <strong>История посещений</strong>
+              <small>{history.value.length} записей, хранятся локально</small>
+            </span>
+            <button class="secondary-btn" type="button" onClick={() => void clearHistory()}>
+              Очистить
+            </button>
+          </div>
+          <div class="settings-row">
+            <span>
+              <strong>Поисковая система</strong>
+              <small>Google · по умолчанию</small>
+            </span>
+          </div>
+        </section>
+
+        <section class="settings-section">
+          <h2>Горячие клавиши</h2>
+          <div class="shortcut-list">
+            {hotkeys.map(([key, label]) => (
+              <div class="settings-row" key={key}>
+                <span><strong>{label}</strong></span>
+                <kbd>{key}</kbd>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section class="settings-section">
+          <h2>О браузере</h2>
+          <p class="settings-about">
+            Lupin — минималистичный браузер на Tauri 2 и Rust. Страницы рисует системный WebView2,
+            интерфейс и состояние вкладок написаны на Rust и Preact. Без телеметрии и облачных сервисов.
+          </p>
+          <button
+            class="secondary-btn"
+            type="button"
+            onClick={() => (paletteOpen.value = true)}
+          >
+            Открыть команды
+          </button>
+        </section>
+      </div>
+    </main>
+  );
+}

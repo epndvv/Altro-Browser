@@ -1,0 +1,1689 @@
+.app {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: transparent;
+  user-select: none;
+}
+
+/* В браузере без Tauri под хромом нет WebView вкладки — нужен свой фон. */
+html:not([data-desktop="true"]) .app {
+  background: var(--bg);
+}
+
+/* ── Хром: вкладки сверху, панель адреса снизу ───────────────────── */
+
+.chrome {
+  /* Цвета хрома задаются здесь, чтобы не менять глобальные токены. */
+  --chrome-panel: var(--surface);
+  --chrome-strip: var(--surface-2);
+  position: relative;
+  z-index: 10;
+  flex: 0 0 var(--chrome-h);
+  height: var(--chrome-h);
+  display: flex;
+  flex-direction: column;
+  background: var(--chrome-panel);
+  border-bottom: 1px solid var(--border);
+}
+
+:root[data-theme="dark"] .chrome {
+  --chrome-panel: #23262c;
+  --chrome-strip: #121316;
+}
+
+:root[data-theme="light"] .chrome {
+  --chrome-panel: #ffffff;
+  --chrome-strip: #e4e7eb;
+}
+
+.tabbar {
+  flex: 0 0 40px;
+  height: 40px;
+  display: flex;
+  align-items: stretch;
+  background: var(--chrome-strip);
+}
+
+/* Пустая часть полоски вкладок перетаскивает окно, как системный заголовок. */
+[data-tauri-drag-region] {
+  app-region: drag;
+}
+
+.toolbar {
+  flex: 0 0 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  background: var(--chrome-panel);
+}
+
+.navbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+
+.icon-btn {
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease),
+    border-color var(--dur) var(--ease);
+}
+
+.icon-btn:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.icon-btn:focus-visible {
+  background: var(--hover);
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.icon-btn.is-on {
+  background: var(--active);
+  color: var(--text);
+}
+
+/* У закладки постоянный фон не нужен — достаточно закрашенной звезды. */
+.icon-btn.bookmark-btn.is-on {
+  background: transparent;
+  color: var(--accent);
+}
+
+.icon-btn.bookmark-btn.is-on:hover:not(:disabled),
+.icon-btn.bookmark-btn.is-on:focus-visible {
+  background: var(--hover);
+  color: var(--accent);
+}
+
+.icon-btn.is-on .star-filled {
+  fill: currentColor;
+}
+
+.icon-btn:disabled {
+  color: var(--faint);
+  opacity: 0.45;
+}
+
+/* ── Вкладки ──────────────────────────────────────────────────────── */
+
+.tabstrip {
+  --tab-muted: var(--muted);
+  --tab-faint: var(--faint);
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 40px;
+  padding: 0 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+:root[data-theme="light"] .tabstrip {
+  /* Текст и метки на светлой полосе: контраст >= 4.5:1 и по hover. */
+  --tab-muted: #565e68;
+  --tab-faint: #565e68;
+}
+
+.tabstrip::-webkit-scrollbar {
+  display: none;
+}
+
+.tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  width: 200px;
+  min-width: 48px;
+  max-width: 200px;
+  flex: 0 1 200px;
+  padding: 0 8px 0 10px;
+  border: 0;
+  border-left: 1px solid transparent;
+  border-radius: 10px 10px 0 0;
+  background: transparent;
+  color: var(--tab-muted);
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease),
+    border-color var(--dur) var(--ease);
+  animation: tab-in var(--dur) var(--ease);
+}
+
+/* Разделитель только между соседними вкладками. */
+.tab + .tab {
+  border-left-color: var(--border);
+}
+
+@keyframes tab-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.tab:hover,
+.tab:focus-visible:not(.is-active) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* Разделители рядом с активной или наведённой вкладкой скрыты. */
+.tab.is-active,
+.tab.is-active + .tab,
+.tab:hover,
+.tab:hover + .tab {
+  border-left-color: transparent;
+}
+
+.tab.is-active {
+  z-index: 1;
+  background: var(--chrome-panel);
+  color: var(--text);
+}
+
+/* Закреплённые вкладки компактные: только метка сайта, крестика нет. */
+.tab.is-pinned {
+  flex: 0 0 30px;
+  width: 30px;
+  min-width: 30px;
+  max-width: 30px;
+  justify-content: center;
+  padding: 0;
+}
+
+.tab-favicon {
+  position: relative;
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent-soft) 72%, transparent);
+  color: var(--tab-muted);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.tab-favicon img {
+  width: 14px;
+  height: 14px;
+  object-fit: contain;
+}
+
+.tab-favicon img.tab-app-icon {
+  width: 16px;
+  height: 16px;
+}
+
+/* Вместо полосы загрузки страницы — вращающаяся дуга вокруг метки вкладки. */
+.tab.is-loading .tab-favicon::before {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border: 1.5px solid transparent;
+  border-top-color: var(--accent);
+  border-right-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: 50%;
+  pointer-events: none;
+  animation: spinner-spin 0.75s linear infinite;
+}
+
+@keyframes spinner-spin {
+  to { transform: rotate(360deg); }
+}
+
+.tab-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  letter-spacing: 0.01em;
+}
+
+.tab-close {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--tab-faint);
+  opacity: 0;
+  transition: opacity var(--dur) var(--ease), background var(--dur) var(--ease),
+    color var(--dur) var(--ease);
+}
+
+.tab:hover .tab-close,
+.tab.is-active .tab-close,
+.tab-close:focus-visible {
+  opacity: 1;
+}
+
+.tab-close:hover,
+.tab-close:focus-visible {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* Узкие вкладки оставляют только метку сайта; крестик — у активной. */
+.tab.is-narrow {
+  gap: 4px;
+  padding: 0 6px;
+}
+
+.tab.is-narrow .tab-title,
+.tab.is-narrow .tab-close {
+  display: none;
+}
+
+.tab.is-narrow.is-active .tab-close {
+  display: flex;
+  opacity: 1;
+}
+
+.tab-add {
+  flex: 0 0 auto;
+  /* Вкладки прижаты к низу полосы: кнопка той же высоты и того же выравнивания. */
+  align-self: flex-end;
+  margin-left: 2px;
+  margin-bottom: 0;
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease),
+    border-color var(--dur) var(--ease);
+}
+
+.tab-add:hover,
+.tab-add:focus-visible {
+  background: var(--hover);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+/* Пустое место справа от вкладок тянет окно; сами вкладки — не drag-region. */
+.tabbar-drag {
+  flex: 1 1 auto;
+  min-width: 8px;
+  height: 100%;
+}
+
+.tabbar-drag-start {
+  flex: 0 0 8px;
+}
+
+/* Кнопки окна занимают правый край полоски вкладок, как в Chrome. */
+.window-controls {
+  flex: 0 0 auto;
+  align-self: stretch;
+  display: flex;
+  align-items: stretch;
+  margin-left: 2px;
+}
+
+.window-control {
+  width: 44px;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.window-control:hover,
+.window-control:focus-visible {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.window-control.is-close:hover,
+.window-control.is-close:focus-visible {
+  background: rgba(180, 72, 72, 0.16);
+  color: #e0a0a0;
+}
+
+:root[data-theme="light"] .window-control.is-close:hover,
+:root[data-theme="light"] .window-control.is-close:focus-visible {
+  background: rgba(180, 72, 72, 0.1);
+  color: #8f4747;
+}
+
+/* ── Адресная строка ──────────────────────────────────────────────── */
+
+.omnibox-slot {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  justify-content: center;
+}
+
+.omnibox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 720px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--elevated);
+  transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease),
+    background var(--dur) var(--ease);
+}
+
+.omnibox:hover:not(:focus-within) {
+  border-color: var(--border-strong);
+}
+
+.omnibox:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.omnibox-icon {
+  flex: 0 0 auto;
+  color: var(--faint);
+}
+
+.omnibox-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.omnibox-input::placeholder {
+  color: var(--faint);
+}
+
+.chrome-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+
+.download-btn {
+  position: relative;
+}
+
+.download-badge {
+  position: absolute;
+  top: 2px;
+  right: 1px;
+  min-width: 14px;
+  height: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: var(--surface);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+/* ── Область контента ─────────────────────────────────────────────── */
+
+/* Пустой слой: настоящую страницу рисует дочерний WebView под хромом. */
+.page-space {
+  flex: 1 1 auto;
+  min-height: 0;
+  background: transparent;
+  pointer-events: none;
+}
+
+/* ── Новая вкладка ────────────────────────────────────────────────── */
+
+.newtab {
+  position: relative;
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: var(--bg);
+  animation: page-in 180ms var(--ease);
+}
+
+@keyframes page-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.newtab-inner {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: min(680px, 88vw);
+  max-height: calc(100% - 40px);
+  padding: 24px 2px 28px;
+  overflow-y: auto;
+  text-align: center;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.newtab-inner::-webkit-scrollbar {
+  width: 6px;
+}
+
+.newtab-inner::-webkit-scrollbar-thumb {
+  border-radius: 6px;
+  background: var(--border-strong);
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+}
+
+.brand-icon {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+}
+
+.newtab-search {
+  position: relative;
+  width: min(560px, 100%);
+  margin-top: 20px;
+}
+
+.newtab-search-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.newtab-search:hover .newtab-search-row {
+  border-color: var(--border-strong);
+}
+
+.newtab-search:focus-within .newtab-search-row {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.newtab-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text);
+  font-size: 13px;
+  background: transparent;
+}
+
+.newtab-search-input::placeholder {
+  color: var(--faint);
+}
+
+.newtab-suggestions {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 5;
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+}
+
+.newtab-suggestion {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  text-align: left;
+}
+
+.newtab-suggestion.is-selected,
+.newtab-suggestion:hover {
+  background: var(--active);
+  color: var(--text);
+}
+
+.newtab-suggestion span {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.newtab-suggestion small {
+  color: var(--faint);
+  font-size: 10px;
+}
+
+.newtab-bookmarks {
+  width: min(680px, 100%);
+  margin-top: 24px;
+  text-align: center;
+}
+
+.newtab-bookmarks-title {
+  margin: 0 0 10px;
+  color: var(--faint);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.bookmark-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(88px, 104px));
+  justify-content: center;
+  gap: 8px;
+}
+
+.bookmark-tile {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease);
+}
+
+.bookmark-tile:hover,
+.bookmark-tile:focus-within {
+  border-color: var(--border-strong);
+  background: var(--elevated);
+}
+
+.bookmark-tile-open {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 6px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+}
+
+.bookmark-tile-mark {
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+/* Иконка 16px остаётся 16px, крупная — упирается в 32px без искажений. */
+.bookmark-tile-mark img {
+  max-width: 32px;
+  max-height: 32px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+
+.bookmark-tile-title {
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.bookmark-tile:hover .bookmark-tile-title,
+.bookmark-tile:focus-within .bookmark-tile-title {
+  color: var(--text);
+}
+
+/* Кнопка действий появляется при наведении и при фокусе с клавиатуры. */
+.bookmark-tile-more {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: var(--elevated);
+  color: var(--muted);
+  opacity: 0;
+  transition: opacity var(--dur) var(--ease), background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.bookmark-tile:hover .bookmark-tile-more,
+.bookmark-tile:focus-within .bookmark-tile-more {
+  opacity: 1;
+}
+
+.bookmark-tile-more:hover,
+.bookmark-tile-more:focus-visible {
+  opacity: 1;
+  background: var(--active);
+  color: var(--text);
+}
+
+.bookmark-tile-add {
+  align-items: center;
+  justify-content: center;
+  min-height: 74px;
+  padding: 10px 6px;
+  color: var(--muted);
+  border-style: dashed;
+}
+
+.bookmark-tile-add:hover,
+.bookmark-tile-add:focus-visible {
+  color: var(--text);
+  border-style: solid;
+}
+
+.bookmark-tile-add-label {
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+/* ── Закладки: контекстное меню ───────────────────────────────────── */
+
+.bookmark-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 46;
+}
+
+.bookmark-menu {
+  position: fixed;
+  width: 200px;
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+  animation: palette-in var(--dur) var(--ease);
+}
+
+.bookmark-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  text-align: left;
+}
+
+.bookmark-menu-item:hover,
+.bookmark-menu-item:focus-visible {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.bookmark-menu-item span {
+  font-size: 12px;
+}
+
+/* ── Закладки: диалог добавления/редактирования ──────────────────── */
+
+.bookmark-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(10, 12, 14, 0.48);
+}
+
+.bookmark-dialog {
+  width: min(380px, 100%);
+  max-height: calc(100% - 32px);
+  overflow-y: auto;
+  padding: 18px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+  animation: palette-in var(--dur) var(--ease);
+}
+
+.bookmark-dialog-title {
+  margin: 0 0 14px;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.bookmark-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.bookmark-field > span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.bookmark-field-input {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--elevated);
+  color: var(--text);
+  font-size: 12.5px;
+  user-select: text;
+}
+
+.bookmark-field-input::placeholder {
+  color: var(--faint);
+}
+
+.bookmark-field-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.bookmark-field-error {
+  color: #d49797;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+:root[data-theme="light"] .bookmark-field-error {
+  color: #9d4a4a;
+}
+
+.bookmark-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.bookmark-dialog-btn {
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--elevated);
+  color: var(--text);
+  font-size: 12px;
+  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease);
+}
+
+.bookmark-dialog-btn.is-primary {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.bookmark-dialog-btn:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--hover);
+}
+
+.bookmark-dialog-btn.is-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-soft) 70%, var(--hover));
+}
+
+.bookmark-dialog-btn:disabled {
+  opacity: 0.5;
+}
+
+.bookmark-dialog-btn:focus-visible {
+  outline: 2px solid var(--accent-soft);
+  outline-offset: 1px;
+}
+
+.text-btn {
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.text-btn:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.text-btn:disabled {
+  opacity: 0.45;
+}
+
+.entry-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.entry-mark {
+  position: relative;
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--muted);
+}
+
+.entry-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.entry-text strong,
+.entry-text small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.entry-text strong {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.entry-text small {
+  color: var(--faint);
+  font-size: 10.5px;
+}
+
+.entry time {
+  flex: 0 0 auto;
+  color: var(--faint);
+  font-size: 10px;
+}
+
+/* ── Внутренние страницы: история и настройки ────────────────────── */
+
+.internal-page {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--bg);
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+  animation: page-in 180ms var(--ease);
+}
+
+.internal-inner {
+  width: min(760px, 90vw);
+  margin: 0 auto;
+  padding: 32px 0 56px;
+}
+
+.internal-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 18px;
+  color: var(--muted);
+}
+
+.internal-heading h1 {
+  flex: 1 1 auto;
+  margin: 0;
+  color: var(--text);
+  font-size: 21px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.internal-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--faint);
+}
+
+.internal-search:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.internal-search input {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text);
+  font-size: 13px;
+  background: transparent;
+}
+
+.internal-search input::placeholder {
+  color: var(--faint);
+}
+
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 56px 0;
+  color: var(--faint);
+}
+
+.empty-state p {
+  margin: 0;
+  font-size: 12px;
+}
+
+.history-day {
+  margin: 20px 0 8px;
+  color: var(--faint);
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.history-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+
+.history-item:hover {
+  background: var(--hover);
+}
+
+.history-item time {
+  color: var(--faint);
+  font-size: 10.5px;
+}
+
+.settings-section {
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+}
+
+.settings-section h2 {
+  margin: 0 0 12px;
+  color: var(--faint);
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 42px;
+  padding: 8px 0;
+}
+
+.settings-row > span {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settings-row strong {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.settings-row small {
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.segmented {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.segmented button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.segmented button:hover:not(.is-on) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.segmented button.is-on {
+  background: var(--active);
+  color: var(--text);
+}
+
+.secondary-btn {
+  padding: 7px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11px;
+  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease),
+    color var(--dur) var(--ease);
+}
+
+.secondary-btn:hover {
+  border-color: var(--border-strong);
+  background: var(--hover);
+  color: var(--text);
+}
+
+.settings-about {
+  max-width: 620px;
+  margin: 0 0 14px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+/* ── Загрузки ────────────────────────────────────────────────────── */
+
+.downloads-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 44;
+}
+
+.downloads-panel {
+  position: absolute;
+  top: 80px;
+  right: 8px;
+  width: 328px;
+  max-height: min(520px, calc(100% - 92px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+}
+
+.downloads-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding: 10px 10px 8px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.downloads-panel-head strong {
+  flex: 1 1 auto;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.downloads-close {
+  width: 26px;
+  height: 26px;
+}
+
+.downloads-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.downloads-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 34px 0;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.download-row {
+  display: flex;
+  gap: 9px;
+  padding: 8px;
+  border-radius: 8px;
+}
+
+.download-row:hover {
+  background: var(--hover);
+}
+
+.download-mark {
+  position: relative;
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--muted);
+}
+
+.download-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.download-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.download-title-row strong {
+  flex: 1 1 auto;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.download-body small,
+.download-status {
+  color: var(--faint);
+  font-size: 10.5px;
+}
+
+.download-progress-track {
+  height: 3px;
+  margin-top: 2px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--border);
+}
+
+.download-progress-bar {
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.download-progress-bar.is-completed {
+  width: 100%;
+  opacity: 0.65;
+}
+
+.download-progress-bar.is-failed {
+  width: 100%;
+  background: var(--muted);
+  opacity: 0.35;
+}
+
+.download-progress-bar.is-active {
+  width: 34%;
+  animation: download-slide 1.2s ease-in-out infinite;
+}
+
+/* Точный процент из WebView2: вместо бегущей полосы — реальная ширина. */
+.download-progress-bar.is-active.has-progress {
+  animation: none;
+}
+
+@keyframes download-slide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(295%); }
+}
+
+.download-remove {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--faint);
+}
+
+.download-remove:hover,
+.download-remove:focus-visible {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* Завершённая загрузка: заметная галочка, жирный статус и кнопки. */
+.download-mark.is-completed,
+.entry-mark.is-completed {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.download-status.is-completed {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.download-status.is-failed {
+  color: var(--muted);
+}
+
+.download-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.download-open {
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--elevated);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease);
+}
+
+.download-open:hover {
+  background: var(--hover);
+  border-color: var(--accent);
+}
+
+.download-show {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--elevated);
+  color: var(--muted);
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease),
+    color var(--dur) var(--ease);
+}
+
+.download-show:hover {
+  background: var(--hover);
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.download-open:focus-visible,
+.download-show:focus-visible {
+  outline: 2px solid var(--accent-soft);
+  outline-offset: 1px;
+}
+
+.downloads-all {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  height: 36px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.downloads-all:hover,
+.downloads-all:focus-visible {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.downloads-page-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.download-page-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 8px;
+  border-radius: 8px;
+}
+
+.download-page-row:hover {
+  background: var(--hover);
+}
+
+.download-page-row .entry-text {
+  gap: 3px;
+}
+
+.download-page-row time {
+  flex: 0 0 auto;
+  color: var(--faint);
+  font-size: 10.5px;
+}
+
+.download-path {
+  display: block;
+  max-width: 460px;
+  overflow: hidden;
+  color: var(--faint);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Меню «Ещё» ──────────────────────────────────────────────────── */
+
+.menu-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 45;
+}
+
+.browser-menu {
+  position: absolute;
+  top: 80px;
+  right: 8px;
+  width: 224px;
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+}
+
+.tab-menu {
+  right: auto;
+}
+
+.menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  text-align: left;
+}
+
+.menu-item:hover,
+.menu-item:focus-visible {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.menu-item:disabled,
+.menu-item:disabled:hover {
+  background: transparent;
+  color: var(--faint);
+  opacity: 0.45;
+  cursor: default;
+}
+
+.menu-item span {
+  flex: 1 1 auto;
+  font-size: 12px;
+}
+
+.menu-item small {
+  color: var(--faint);
+  font-size: 10px;
+}
+
+.menu-separator {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border);
+}
+
+/* ── Командная палитра ────────────────────────────────────────────── */
+
+.palette-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 14vh;
+  background: rgba(10, 12, 14, 0.48);
+}
+
+.palette {
+  width: min(560px, 92vw);
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+  animation: palette-in var(--dur) var(--ease);
+}
+
+@keyframes palette-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.palette-input-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.palette-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 14px;
+  color: var(--text);
+}
+
+.palette-input::placeholder {
+  color: var(--faint);
+}
+
+.palette-list {
+  max-height: 320px;
+  overflow: auto;
+  padding: 6px;
+}
+
+.palette-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  text-align: left;
+  color: var(--muted);
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+}
+
+.palette-item.is-selected {
+  background: var(--active);
+  color: var(--text);
+}
+
+.palette-item span {
+  flex: 1 1 auto;
+  font-size: 13px;
+}
+
+.palette-item small {
+  color: var(--faint);
+  font-size: 10px;
+}
+
+.palette-empty {
+  padding: 24px;
+  text-align: center;
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.palette-footer {
+  display: flex;
+  gap: 16px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+  color: var(--faint);
+  font-size: 10px;
+}
+
+/* Фокус с клавиатуры — мягкий фон, без ярких колец. */
+.text-btn:focus-visible,
+.entry:focus-visible,
+.history-item:focus-visible,
+.menu-item:focus-visible,
+.window-control:focus-visible,
+.download-remove:focus-visible,
+.downloads-all:focus-visible,
+.secondary-btn:focus-visible,
+.segmented button:focus-visible {
+  background: var(--hover);
+  color: var(--text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

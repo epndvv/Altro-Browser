@@ -1,0 +1,327 @@
+import { listen } from "@tauri-apps/api/event";
+import { useEffect, useRef } from "preact/hooks";
+import { BrowserMenu } from "../components/BrowserMenu/BrowserMenu";
+import { CommandPalette } from "../components/CommandPalette/CommandPalette";
+import { DownloadsBubble } from "../components/DownloadsBubble/DownloadsBubble";
+import { DownloadsPage } from "../components/DownloadsPage/DownloadsPage";
+import { HistoryPage } from "../components/HistoryPage/HistoryPage";
+import { NewTab } from "../components/NewTab/NewTab";
+import { SettingsPage } from "../components/SettingsPage/SettingsPage";
+import { NavBar } from "../components/NavBar/NavBar";
+import { Omnibox } from "../components/Omnibox/Omnibox";
+import { TabContextMenu } from "../components/TabContextMenu/TabContextMenu";
+import { TabStrip } from "../components/TabStrip/TabStrip";
+import {
+  toggleMaximizeWindow,
+  WindowControls,
+} from "../components/WindowControls/WindowControls";
+import { Icon } from "../components/ui/Icon";
+import { HOTKEY_EVENT, ipc, isDesktop, onSnapshot } from "../ipc/bridge";
+import {
+  activeBookmarked,
+  activeTab,
+  activeTabId,
+  addTab,
+  applySnapshot,
+  applyTheme,
+  closeTab,
+  downloads,
+  downloadsOpen,
+  menuOpen,
+  navBack,
+  navForward,
+  navReload,
+  openInNewTab,
+  paletteOpen,
+  reopenClosedTab,
+  tabMenu,
+  theme,
+  toggleBookmark,
+} from "../store/app";
+import { focusOmnibox } from "../utils/dom";
+
+function isTyping(target: EventTarget | null): boolean {
+  const element = target as HTMLElement | null;
+  return (
+    !!element &&
+    (element.tagName === "INPUT" ||
+      element.tagName === "TEXTAREA" ||
+      element.isContentEditable)
+  );
+}
+
+type ShortcutAction =
+  | "palette"
+  | "new-tab"
+  | "reopen-tab"
+  | "close-tab"
+  | "omnibox"
+  | "reload"
+  | "bookmark"
+  | "history"
+  | "downloads"
+  | "back"
+  | "forward"
+  | "escape";
+
+/** Одно место для хоткеев: клавиатура хрома и события из вкладок. */
+function runShortcut(action: ShortcutAction): void {
+  switch (action) {
+    case "palette":
+      menuOpen.value = false;
+      tabMenu.value = null;
+      paletteOpen.value = !paletteOpen.value;
+      break;
+    case "new-tab":
+      void addTab();
+      break;
+    case "reopen-tab":
+      void reopenClosedTab();
+      break;
+    case "close-tab": {
+      const id = activeTabId.value;
+      if (id) void closeTab(id);
+      break;
+    }
+    case "omnibox":
+      focusOmnibox();
+      break;
+    case "reload":
+      void navReload();
+      break;
+    case "bookmark":
+      void toggleBookmark();
+      break;
+    case "history":
+      menuOpen.value = false;
+      tabMenu.value = null;
+      downloadsOpen.value = false;
+      void openInNewTab("lumen://history");
+      break;
+    case "downloads":
+      menuOpen.value = false;
+      tabMenu.value = null;
+      downloadsOpen.value = false;
+      void openInNewTab("lumen://downloads");
+      break;
+    case "back":
+      void navBack();
+      break;
+    case "forward":
+      void navForward();
+      break;
+    case "escape":
+      paletteOpen.value = false;
+      menuOpen.value = false;
+      tabMenu.value = null;
+      downloadsOpen.value = false;
+      break;
+  }
+}
+
+export function App() {
+  useEffect(() => {
+    applyTheme(theme.value);
+
+    let disposed = false;
+    let dispose: (() => void) | undefined;
+
+    void (async () => {
+      dispose = await onSnapshot(applySnapshot);
+      if (disposed) {
+        dispose();
+        return;
+      }
+
+      const initial = await ipc.snapshot();
+      applySnapshot(initial.tabs.length > 0 ? initial : await ipc.tabNew());
+    })();
+
+    return () => {
+      disposed = true;
+      dispose?.();
+    };
+  }, []);
+
+  // При новой загрузке сами открываем панель — как в Chrome.
+  const knownDownloads = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const ids = new Set(downloads.value.map((item) => item.id));
+    if (knownDownloads.current === null) {
+      knownDownloads.current = ids;
+      return;
+    }
+    const fresh = downloads.value.find(
+      (item) => item.state === "active" && !knownDownloads.current?.has(item.id),
+    );
+    knownDownloads.current = ids;
+    if (fresh) {
+      menuOpen.value = false;
+      paletteOpen.value = false;
+      tabMenu.value = null;
+      downloadsOpen.value = true;
+    }
+  }, [downloads.value]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      // Горячие клавиши привязаны к физическим кнопкам, как в Chrome:
+      // event.key меняется с раскладкой, а event.code — нет.
+      const code = event.code;
+      const key = event.key.toLowerCase();
+      const pressed = (physical: string, letter: string) =>
+        code === physical || key === letter;
+      const mod = event.ctrlKey || event.metaKey;
+
+      let action: ShortcutAction | undefined;
+      if (mod && pressed("KeyK", "k")) action = "palette";
+      else if (mod && event.shiftKey && pressed("KeyT", "t")) action = "reopen-tab";
+      else if (mod && pressed("KeyT", "t")) action = "new-tab";
+      else if (mod && pressed("KeyW", "w")) action = "close-tab";
+      else if (mod && pressed("KeyL", "l")) action = "omnibox";
+      else if (mod && pressed("KeyR", "r")) action = "reload";
+      else if (mod && pressed("KeyD", "d")) action = "bookmark";
+      else if (mod && pressed("KeyH", "h")) action = "history";
+      else if (mod && pressed("KeyJ", "j")) action = "downloads";
+      else if (event.altKey && event.key === "ArrowLeft") action = "back";
+      else if (event.altKey && event.key === "ArrowRight") action = "forward";
+      else if ((code === "Slash" || key === "/") && !isTyping(event.target))
+        action = "omnibox";
+      else if (event.key === "Escape") {
+        runShortcut("escape");
+        return;
+      }
+
+      if (action) {
+        event.preventDefault();
+        runShortcut(action);
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    if (isDesktop) {
+      void listen<string>(HOTKEY_EVENT, (event) => {
+        runShortcut(event.payload as ShortcutAction);
+      }).then((remove) => {
+        if (disposed) remove();
+        else unlisten = remove;
+      });
+    }
+
+    return () => {
+      disposed = true;
+      window.removeEventListener("keydown", onKeyDown);
+      unlisten?.();
+    };
+  }, []);
+
+  const overlayOpen =
+    paletteOpen.value || menuOpen.value || tabMenu.value !== null || downloadsOpen.value;
+  const activeDownloads = downloads.value.filter((item) => item.state === "active").length;
+
+  useEffect(() => {
+    void ipc.uiOverlay(overlayOpen);
+  }, [overlayOpen]);
+
+  const page = activeTab.value?.url ?? "";
+  let content;
+  if (!page || page === "lumen://newtab") {
+    content = <NewTab />;
+  } else if (page === "lumen://history") {
+    content = <HistoryPage />;
+  } else if (page === "lumen://downloads") {
+    content = <DownloadsPage />;
+  } else if (page === "lumen://settings") {
+    content = <SettingsPage />;
+  } else {
+    content = <div class="page-space" aria-hidden="true" />;
+  }
+
+  return (
+    <div class="app">
+      <header class="chrome">
+        <div
+          class="tabbar"
+          onDblClick={(event) => {
+            const target = event.target as HTMLElement;
+            if (target.closest(".tab, button, input")) return;
+            toggleMaximizeWindow();
+          }}
+        >
+          <div class="tabbar-drag tabbar-drag-start" data-tauri-drag-region="" />
+          <TabStrip />
+          <div class="tabbar-drag" data-tauri-drag-region="" />
+          <WindowControls />
+        </div>
+        <div class="toolbar">
+          <NavBar />
+          <Omnibox />
+          <div class="chrome-actions">
+            <button
+              class={`icon-btn bookmark-btn${activeBookmarked.value ? " is-on" : ""}`}
+              type="button"
+              title={activeBookmarked.value ? "Убрать закладку · Ctrl+D" : "Добавить закладку · Ctrl+D"}
+              aria-label="Закладка"
+              aria-pressed={activeBookmarked.value}
+              disabled={!activeTab.value || activeTab.value.url === "lumen://newtab"}
+              onClick={() => void toggleBookmark()}
+            >
+              <Icon name="star" size={15} class={activeBookmarked.value ? "star-filled" : undefined} />
+            </button>
+            <button
+              class={`icon-btn download-btn${downloadsOpen.value ? " is-on" : ""}`}
+              type="button"
+              title={activeDownloads > 0 ? `Загрузки · ${activeDownloads} активных` : "Загрузки · Ctrl+J"}
+              aria-label="Загрузки"
+              onClick={() => {
+                menuOpen.value = false;
+                paletteOpen.value = false;
+                tabMenu.value = null;
+                downloadsOpen.value = !downloadsOpen.value;
+              }}
+            >
+              <Icon name="download" size={15} />
+              {activeDownloads > 0 && <span class="download-badge">{activeDownloads}</span>}
+            </button>
+            <button
+              class="icon-btn"
+              type="button"
+              title="Команды · Ctrl+K"
+              aria-label="Открыть командную палитру"
+              onClick={() => {
+                menuOpen.value = false;
+                tabMenu.value = null;
+                paletteOpen.value = true;
+              }}
+            >
+              <Icon name="command" size={15} />
+            </button>
+            <button
+              class={`icon-btn${menuOpen.value ? " is-on" : ""}`}
+              type="button"
+              title="Ещё"
+              aria-label="Меню"
+              onClick={() => {
+                paletteOpen.value = false;
+                tabMenu.value = null;
+                downloadsOpen.value = false;
+                menuOpen.value = !menuOpen.value;
+              }}
+            >
+              <Icon name="more" size={16} />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {content}
+      <CommandPalette />
+      <BrowserMenu />
+      <TabContextMenu />
+      <DownloadsBubble />
+    </div>
+  );
+}
