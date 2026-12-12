@@ -1,0 +1,215 @@
+// Run only against an isolated QA build with WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+// containing --remote-debugging-port=38942. Node 22+, no driver dependencies.
+import assert from 'node:assert/strict';
+import { setTimeout as delay } from 'node:timers/promises';
+
+const endpoint = 'http://127.0.0.1:38942/json/list';
+async function until(read, timeout = 10000) {
+  const end = Date.now() + timeout;
+  let last;
+  do {
+    try { const value = await read(); if (value) return value; } catch (error) { last = error; }
+    await delay(80);
+  } while (Date.now() < end);
+  throw last || Error('QA condition timed out');
+}
+const targets = () => fetch(endpoint).then(r => r.json());
+async function connect(target) {
+  const socket = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
+  const pending = new Map();
+  socket.onmessage = event => {
+    const reply = JSON.parse(event.data);
+    const waiter = pending.get(reply.id);
+    if (!waiter) return;
+    pending.delete(reply.id);
+    if (reply.error) waiter.reject(Error(reply.error.message)); else waiter.resolve(reply.result);
+  };
+  let next = 0;
+  function send(method, params = {}) {
+    return new Promise((resolve, reject) => {
+      pending.set(++next, {resolve, reject});
+      socket.send(JSON.stringify({id: next, method, params}));
+    });
+  }
+  async function evaluate(expression) {
+    const result = await send('Runtime.evaluate', {expression, awaitPromise: true, returnByValue: true});
+    if (result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description || 'Evaluation failed');
+    return result.result.value;
+  }
+  return {send, evaluate, close: () => socket.close()};
+}
+async function chrome() {
+  const target = await until(async () => (await targets()).find(t => /^https?:\/\/tauri\.localhost\//.test(t.url)));
+  const client = await connect(target);
+  const identifier = await until(() => client.evaluate(`window.__TAURI_INTERNALS__?.invoke('plugin:app|identifier')`));
+  assert.match(identifier, /^com\.altro\.altro-qa-/);
+  return client;
+}
+const c = await chrome();
+const run = c.evaluate;
+const snapshot = () => run(`window.__TAURI_INTERNALS__.invoke('snapshot')`);
+const mode = process.argv[2];
+try {
+  if (mode === 'install') {
+    await until(() => run(`!!document.querySelector('.update-notice-action')`), 60000);
+    await run(`document.querySelector('.update-notice-action').click()`);
+    console.log('Verified package: install requested in browser');
+  } else if (mode === 'defer') {
+    await until(() => run(`!!document.querySelector('.update-notice-action')`), 60000);
+    await run(`document.querySelector('.update-notice-close').click()`);
+    assert.equal(await run(`document.querySelector('.update-notice-action')===null && localStorage.getItem('altro.update.expected')===null`),true);
+    assert.equal(await run(`window.__TAURI_INTERNALS__.invoke('plugin:app|version')`),'0.1.1');
+    console.log('PASS dismissed verified update, original browser still running');
+  } else if (mode === 'confirm') {
+    assert.match(await until(() => run(`document.querySelector('.update-notice-text span')?.textContent`)), /Запущена обновлённая версия 0\.1\.2/);
+    assert.equal(await run(`window.__TAURI_INTERNALS__.invoke('plugin:app|version')`), '0.1.2');
+    console.log('Confirmed: running 0.1.2');
+  } else if (mode === 'inspect') {
+    console.log(await run(`({focused:document.activeElement?.id,value:document.querySelector('#omnibox')?.value, notice:document.querySelector('.update-notice-text')?.innerText,tabs:document.querySelectorAll('.tab').length})`));
+  } else if (mode === 'typed') {
+    assert.equal(await run(`document.activeElement?.id`),'omnibox');
+    assert.match(await run(`document.activeElement.value`), /^(abc|фис)$/);
+    console.log('PASS three immediate characters');
+  } else if (mode === 'late-focus') {
+    // Both arrival orders occur in WebView2. Force the rarer input-before-IPC
+    // order independently of scheduler timing, including a nonempty old URL.
+    await run(`(()=>{const field=document.querySelector('#omnibox');window.dispatchEvent(new Event('blur'));field.focus();field.value='old-address';field.select();field.dispatchEvent(new InputEvent('beforeinput',{data:'тест',inputType:'insertText'}));field.value='тест';field.dispatchEvent(new InputEvent('input',{bubbles:true}));window.dispatchEvent(new CustomEvent('altro:blank-input',{detail:{fromPage:true}}));})()`);
+    assert.equal(await run(`document.activeElement.value`),'тест');
+    await run(`window.dispatchEvent(new CustomEvent('altro:blank-input',{detail:{fromPage:false}}))`);
+    assert.equal(await run(`document.activeElement.value`),'');
+    console.log('PASS late native handoff and empty subsequent new tab');
+  } else if (mode === 'selection') {
+    const s = await snapshot();
+    console.log(s.tabs.length, s.activeTabId, s.tabs.at(-1)?.url, s.tabs.findIndex(t=>t.id===s.activeTabId)+1);
+  } else if (mode === 'seed' || mode === 'restored') {
+    const url = 'http://altro-qa.test:38943/profile-check';
+    const invoke = (name,args) => run(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(name)},${JSON.stringify(args)})`);
+    if (mode === 'seed') {
+      const {activeTabId:id} = await invoke('tab_new', {});
+      await invoke('nav_to', {id,input:url});
+      const page = await connect(await until(async()=> (await targets()).find(t=>t.url===url)));
+      try {
+        await page.evaluate(`localStorage.setItem('persist-test','seeded');document.cookie='persist=seeded; Max-Age=86400; SameSite=Lax'`);
+        if (!(await snapshot()).bookmarks.some(b=>b.url===url)) await invoke('bookmark_save',{title:'QA profile',url});
+        await page.send('Runtime.evaluate',{userGesture:true,expression:`(()=>{const a=document.createElement('a');a.href='/download';a.download='altro-qa.txt';a.click()})()`});
+        await until(async()=> (await snapshot()).downloads.some(d=>d.url.endsWith('/download') && d.state==='completed'));
+        const priv = await invoke('tab_new',{private:true});
+        await invoke('nav_to',{id:priv.activeTabId,input:'http://altro-qa.test:38943/private-profile-marker'});
+        await invoke('tab_select',{id});
+        await invoke('prepare_update',{});
+      } finally {page.close();}
+    } else {
+      const s=await snapshot();
+      assert.equal(s.tabs.find(t=>t.id===s.activeTabId)?.url,url);
+      assert.ok(s.history.some(h=>h.url===url));
+      assert.ok(s.bookmarks.some(b=>b.url===url));
+      assert.ok(s.downloads.some(d=>d.state==='completed' && d.url.endsWith('/download')));
+      assert.ok(s.tabs.every(t=>!t.private) && !JSON.stringify(s).includes('private-profile-marker'));
+      const page=await connect(await until(async()=> (await targets()).find(t=>t.url===url)));
+      try { assert.ok(await page.evaluate(`localStorage.getItem('persist-test')==='seeded' && document.cookie.includes('persist=seeded')`)); } finally {page.close();}
+    }
+    console.log('PASS profile', mode);
+  } else if (mode === 'check') {
+    console.log(await run(`window.__TAURI_INTERNALS__.invoke('plugin:updater|check',{target:'windows-x86_64-nsis'}).then(u=>u?.version).catch(String)`));
+  } else if (mode === 'zoom') {
+    const target = await until(async()=> (await targets()).find(t=>t.url.endsWith('/page?native')));
+    const p = await connect(target);
+    try {console.log(await p.evaluate('devicePixelRatio'));} finally {p.close();}
+  } else if (mode === 'settings' || mode === 'page') {
+    const input = mode === 'settings' ? 'altro://settings' : 'http://altro-qa.test:38943/page?native';
+    await run(`window.__TAURI_INTERNALS__.invoke('nav_to',${JSON.stringify({id:(await snapshot()).activeTabId,input})})`);
+    if (mode === 'page') {
+      const target = await until(async()=> (await targets()).find(t=>t.url===input));
+      const page = await connect(target);
+      try { await until(()=>page.evaluate(`document.readyState==='complete' && document.querySelector('#link')!==null`)); } finally {page.close();}
+    }
+    if (mode==='settings') console.log(await until(()=>run(`document.querySelector('.settings-section:nth-last-child(2) small')?.textContent`)));
+  } else if (mode === 'retry') {
+    // Retry through the settings button after an interrupted or tampered transfer.
+    await run(`document.querySelector('[aria-label="Скрыть уведомление"]')?.click(); document.querySelectorAll('.settings-section button').forEach(b=>{if(b.textContent.includes('Проверить обновления'))b.click()})`);
+  } else if (mode === 'rejected') {
+    const expected = process.argv[3];
+    const status = await until(async()=> {
+      const text = await run(`document.querySelector('.settings-section:nth-last-child(2) small')?.textContent`);
+      return text?.includes(expected) && text;
+    });
+    assert.equal(await run(`!!document.querySelector('.update-notice-action')`),false);
+    console.log(status);
+  } else if (mode === 'failures') {
+    const id = (await snapshot()).activeTabId;
+    const nav = input => run(`window.__TAURI_INTERNALS__.invoke('nav_to',${JSON.stringify({id,input})})`);
+    await nav('http://127.0.0.1:38943/');
+    await until(()=>run(`document.querySelector('[role="alert"] button')?.textContent==='Повторить'`));
+    await run(`document.querySelector('[role="alert"] button').click()`);
+    assert.ok((await snapshot()).tabs.find(t=>t.id===id).loadError);
+    for (const url of ['http://altro-qa.test:38943/missing','https://altro-qa.test:38941/tls','http://altro-qa-dns.invalid/missing']) {
+      await nav(url);
+      await until(async()=> (await snapshot()).tabs.some(t=>t.id===id && t.url===url && !t.loading),20000);
+    }
+    console.log('PASS policy retry, HTTP/TLS/DNS navigation completed (see numeric engine statuses in diagnostics)');
+  } else if (mode === 'fixture') {
+    const id = (await snapshot()).activeTabId;
+    const nav = input => run(`window.__TAURI_INTERNALS__.invoke('nav_to',${JSON.stringify({id,input})})`);
+    await nav('http://altro-qa.test:38943/start');
+    const target = await until(async () => (await targets()).find(t => t.url.endsWith('/page')));
+    const p = await connect(target);
+    try {
+      await until(() => p.evaluate(`document.querySelector('#link') && document.readyState==='complete'`));
+      assert.equal(await p.evaluate(`document.cookie.includes('qa=1') && localStorage.getItem('qa')==='1'`),true);
+      const {x,y} = await p.evaluate(`(()=>{const r=document.querySelector('#link').getBoundingClientRect();return {x:r.x+3,y:r.y+3}})()`);
+      const before = await snapshot();
+      for (const type of ['mousePressed','mouseReleased']) await p.send('Input.dispatchMouseEvent',{type, x,y, button:'middle',clickCount:1});
+      await until(async () => (await snapshot()).tabs.length > before.tabs.length);
+      await delay(250);
+      const after = await snapshot();
+      assert.equal(after.tabs.length, before.tabs.length+1);
+      assert.equal(after.activeTabId, id);
+      assert.match(after.tabs.at(-1).url,/\/other$/);
+      const dpr = await p.evaluate('devicePixelRatio');
+      const chromeDpr = await run('devicePixelRatio');
+      // CDP input targets Chromium's renderer, bypassing WebView2's native
+      // accelerator/wheel path. Test controller zoom here; use Win32 for wheel.
+      await run(`window.__TAURI_INTERNALS__.invoke('page_zoom',${JSON.stringify({id,direction:1})})`);
+      await until(async () => (await p.evaluate('devicePixelRatio')) > dpr);
+      assert.equal(await run('devicePixelRatio'),chromeDpr);
+      const enlarged = await p.evaluate('devicePixelRatio');
+      await nav('http://altro-qa-other.test:38943/zoom');
+      await until(()=>p.evaluate(`location.hostname==='altro-qa-other.test' && document.readyState==='complete' && devicePixelRatio===${dpr}`));
+      await nav('http://altro-qa.test:38943/page');
+      await until(()=>p.evaluate(`location.pathname==='/page' && document.readyState==='complete' && devicePixelRatio===${enlarged}`));
+      // Exercise diagnostics without emitting a real exception message to the host.
+      await p.evaluate(`setTimeout(()=>{throw Error('QA')},0);setTimeout(()=>Promise.reject('QA'),0);true`);
+      await run(`window.__TAURI_INTERNALS__.invoke('page_zoom',${JSON.stringify({id,direction:0})})`);
+      await until(async () => (await p.evaluate('devicePixelRatio'))===dpr);
+      console.log('PASS redirect, JS, cookies/storage, exactly one background link, page-only controller zoom and reset');
+      await p.evaluate(`document.querySelector('#popup').click()`);
+      await until(async () => (await snapshot()).activeTabId !== id);
+      assert.equal(await until(async()=> (await targets()).some(t=>t.url.endsWith('/popup'))),true);
+      console.log('PASS foreground popup');
+      await run(`window.__TAURI_INTERNALS__.invoke('tab_select',${JSON.stringify({id})})`);
+      // Test a real POST+cookie popup and its opener. URL replay as GET fails here.
+      const posted = await p.send('Runtime.evaluate',{userGesture:true,expression:`(()=>{const f=document.createElement('form'); f.action='/authorize';f.method='post';f.target='qa_auth';const v=document.createElement('input');v.name='fixture';v.value='1';f.append(v);document.body.append(f);f.submit();})()`});
+      assert.equal(posted.exceptionDetails,undefined);
+      const auth = await connect(await until(async()=> (await targets()).find(t=>t.url.endsWith('/authorize'))));
+      try { await until(()=>auth.evaluate(`document.title==='QA authorized' && window.opener?.document.querySelector('#link')!==null && !!window.opener`)); } finally {auth.close();}
+      console.log('PASS POST, session cookie and same-origin popup opener');
+    } finally { p.close(); }
+  } else {
+    const key = async (code,key,shiftKey=false) => run(`window.dispatchEvent(new KeyboardEvent('keydown',${JSON.stringify({ctrlKey:true,shiftKey,code,key,cancelable:true})}))`);
+    const count = (await snapshot()).tabs.length;
+    await key('KeyT','t'); await key('KeyT','t');
+    await until(async () => (await snapshot()).tabs.length===count+2);
+    await until(()=>run(`document.querySelectorAll('.tab').length===${count+2} && document.activeElement?.id==='omnibox'`));
+    await c.send('Input.insertText',{text:'быстрый ввод'});
+    await delay(300);
+    assert.equal(await run(`document.querySelector('#omnibox').value`),'быстрый ввод');
+    const list = (await snapshot()).tabs;
+    for (const [code,keyName,shift,index] of [['Digit1','1',false,0],['Tab','Tab',true,list.length-1],['Tab','Tab',false,0],['Digit9','9',false,list.length-1],['Digit2','2',false,1]]) {
+      await key(code,keyName,shift);
+      await until(async () => (await snapshot()).activeTabId===list[index].id);
+    }
+    if (list.length < 8) { await key('Digit8','8'); await delay(200); assert.equal((await snapshot()).activeTabId,list[1].id); }
+    console.log('PASS rapid new tabs, typing, cycle in both directions, numeric shortcuts');
+  }
+} finally { c.close(); }

@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <?define ExePath="[INSTALLFOLDER]Altro Browser.exe" ?>
+  <Product Id="$(var.ProductId)" Name="Altro Browser" Manufacturer="Altro" Language="1033"
+           Version="$(var.Version)" UpgradeCode="08B3C406-2E04-4FE4-849C-268C39CF041B">
+    <Package InstallerVersion="500" Compressed="yes" Platform="x64"/>
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high"/>
+    <!-- A Windows Installer 5 dual-purpose package. All component resources
+         follow MSI's context (including shortcuts, Run and RegisteredApplications). -->
+    <Property Id="ALLUSERS" Value="2"/>
+    <Property Id="MSIINSTALLPERUSER" Value="1" Secure="yes"/>
+    <Property Id="INSTALLFOLDER" Secure="yes"/>
+    <Property Id="ALTROWIZARD" Secure="yes"/>
+    <Property Id="ARPNOMODIFY" Value="1"/>
+    <Property Id="ARPNOREPAIR" Value="1"/>
+    <Property Id="ARPPRODUCTICON" Value="Altro.ico"/>
+    <Property Id="MsiLogging" Value="voicewarmupx"/>
+    <Icon Id="Altro.ico" SourceFile="$(var.Icon)"/>
+    <MajorUpgrade Schedule="afterInstallExecute" MigrateFeatures="no"
+                  DowngradeErrorMessage="A newer version of Altro Browser is already installed."/>
+    <Condition Message="Start AltroSetup.exe to choose installation options.">Installed OR ALTROWIZARD = "1"</Condition>
+    <Condition Message="Windows Installer rollback must be enabled.">NOT RollbackDisabled</Condition>
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute"/>
+    <InstallExecuteSequence><InstallExecute After="PublishProduct"/></InstallExecuteSequence>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="DesktopFolder"/>
+      <Directory Id="ProgramMenuFolder"/>
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLFOLDER" Name="Altro Browser">
+          <Component Id="Browser" Guid="402937D3-A5E5-43CE-BB63-5EE4EE2C1486" Win64="yes">
+            <File Id="BrowserExe" Source="$(var.Browser)" Name="Altro Browser.exe" KeyPath="yes"/>
+          </Component>
+          <Component Id="DesktopLink" Guid="F60D63FE-562D-479E-95D2-FA35620E60E1" Win64="yes">
+            <Shortcut Id="DesktopShortcut" Directory="DesktopFolder" Name="Altro Browser" Target="$(var.ExePath)" WorkingDirectory="INSTALLFOLDER"/>
+            <RegistryValue Root="HKMU" Key="Software\Altro\Installer" Name="Desktop" Value="1" Type="integer" KeyPath="yes"/>
+          </Component>
+          <Component Id="MenuLink" Guid="00DA73AC-BA95-4DA5-A78B-A2636E91BC11" Win64="yes">
+            <Shortcut Id="MenuShortcut" Directory="ProgramMenuFolder" Name="Altro Browser" Target="$(var.ExePath)" WorkingDirectory="INSTALLFOLDER"/>
+            <RegistryValue Root="HKMU" Key="Software\Altro\Installer" Name="StartMenu" Value="1" Type="integer" KeyPath="yes"/>
+          </Component>
+          <Component Id="RunAtLogon" Guid="D2B3FD7D-C828-400E-8384-3C60DC255116" Win64="yes">
+            <RegistryValue Root="HKMU" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="Altro Browser" Value="&quot;$(var.ExePath)&quot;" Type="string" KeyPath="yes"/>
+          </Component>
+          <Component Id="BrowserRegistration" Guid="FDADB9DD-38D3-4AB4-BE7C-90D74BB22D9C" Win64="yes">
+            <RegistryValue Root="HKMU" Key="Software\RegisteredApplications" Name="Altro Browser" Value="Software\Clients\StartMenuInternet\AltroBrowser\Capabilities" Type="string" KeyPath="yes"/>
+            <RegistryKey Root="HKMU" Key="Software\Clients\StartMenuInternet\AltroBrowser">
+              <RegistryValue Value="Altro Browser" Type="string"/>
+              <RegistryValue Key="DefaultIcon" Value="&quot;$(var.ExePath)&quot;,0" Type="string"/>
+              <RegistryValue Key="shell\open\command" Value="&quot;$(var.ExePath)&quot;" Type="string"/>
+              <RegistryKey Key="Capabilities">
+                <RegistryValue Name="ApplicationName" Value="Altro Browser" Type="string"/>
+                <RegistryValue Name="ApplicationDescription" Value="Altro Browser for Windows" Type="string"/>
+                <RegistryValue Name="ApplicationIcon" Value="&quot;$(var.ExePath)&quot;,0" Type="string"/>
+                <RegistryValue Key="URLAssociations" Name="http" Value="AltroBrowser.URL" Type="string"/>
+                <RegistryValue Key="URLAssociations" Name="https" Value="AltroBrowser.URL" Type="string"/>
+                <RegistryValue Key="FileAssociations" Name=".html" Value="AltroBrowser.HTML" Type="string"/>
+              </RegistryKey>
+            </RegistryKey>
+            <RegistryKey Root="HKMU" Key="Software\Classes\AltroBrowser.URL">
+              <RegistryValue Value="Altro Browser URL" Type="string"/>
+              <RegistryValue Name="URL Protocol" Value="" Type="string"/>
+              <RegistryValue Key="DefaultIcon" Value="&quot;$(var.ExePath)&quot;,0" Type="string"/>
+              <RegistryValue Key="shell\open\command" Value="&quot;$(var.ExePath)&quot; --open &quot;%1&quot;" Type="string"/>
+            </RegistryKey>
+            <RegistryKey Root="HKMU" Key="Software\Classes\AltroBrowser.HTML">
+              <RegistryValue Value="Altro HTML" Type="string"/>
+              <RegistryValue Key="DefaultIcon" Value="&quot;$(var.ExePath)&quot;,0" Type="string"/>
+              <RegistryValue Key="shell\open\command" Value="&quot;$(var.ExePath)&quot; --open &quot;%1&quot;" Type="string"/>
+            </RegistryKey>
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+
+    <Feature Id="Core" Title="Altro Browser" Level="1" Absent="disallow"><ComponentRef Id="Browser"/></Feature>
+    <Feature Id="Menu" Title="Start menu" Level="1"><ComponentRef Id="MenuLink"/></Feature>
+    <Feature Id="Desktop" Title="Desktop" Level="2"><ComponentRef Id="DesktopLink"/></Feature>
+    <Feature Id="Startup" Title="Run at sign-in" Level="2"><ComponentRef Id="RunAtLogon"/></Feature>
+    <Feature Id="Associations" Title="Default apps registration" Level="2"><ComponentRef Id="BrowserRegistration"/></Feature>
+  </Product>
+</Wix>

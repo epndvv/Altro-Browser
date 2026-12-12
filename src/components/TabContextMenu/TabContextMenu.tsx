@@ -33,7 +33,7 @@ export function TabContextMenu() {
   const tab = tabs.value.find((item) => item.id === state.tabId);
   if (!tab) return null;
 
-  const internal = tab.url.startsWith("lumen://");
+  const internal = tab.url.startsWith("altro://");
   const index = tabs.value.findIndex((item) => item.id === tab.id);
   const bookmarked = bookmarks.value.some((item) => item.url === tab.url);
 

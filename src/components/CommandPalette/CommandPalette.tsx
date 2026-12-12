@@ -3,10 +3,12 @@ import { ipc } from "../../ipc/bridge";
 import {
   activeBookmarked,
   activeTabId,
+  addPrivateTab,
   addTab,
   bookmarks,
   clearHistory,
   closeTab,
+  creatingBlank,
   history,
   navigate,
   navReload,
@@ -37,6 +39,13 @@ export function CommandPalette() {
   const commands: Command[] = [
     { id: "new", label: "Новая вкладка", hint: "Ctrl+T", icon: "plus", run: () => void addTab() },
     {
+      id: "private",
+      label: "Приватная вкладка",
+      hint: "Ctrl+Shift+N",
+      icon: "moon",
+      run: () => void addPrivateTab(),
+    },
+    {
       id: "close",
       label: "Закрыть вкладку",
       hint: "Ctrl+W",
@@ -51,21 +60,21 @@ export function CommandPalette() {
       label: "Открыть историю",
       hint: "Ctrl+H",
       icon: "search",
-      run: () => void openInNewTab("lumen://history"),
+      run: () => void openInNewTab("altro://history"),
     },
     {
       id: "downloads-page",
       label: "Открыть загрузки",
       hint: "Ctrl+J",
       icon: "download",
-      run: () => void openInNewTab("lumen://downloads"),
+      run: () => void openInNewTab("altro://downloads"),
     },
     {
       id: "settings-page",
       label: "Открыть настройки",
       hint: "страница",
       icon: "command",
-      run: () => void openInNewTab("lumen://settings"),
+      run: () => void openInNewTab("altro://settings"),
     },
     { id: "focus", label: "Перейти к адресной строке", hint: "Ctrl+L", icon: "search", run: focusOmnibox },
     { id: "reload", label: "Обновить страницу", hint: "Ctrl+R", icon: "reload", run: () => void navReload() },
@@ -140,7 +149,7 @@ export function CommandPalette() {
 
   const wasOpen = useRef(false);
   useEffect(() => {
-    if (wasOpen.current && !paletteOpen.value) void ipc.uiFocusTab();
+    if (wasOpen.current && !paletteOpen.value && !creatingBlank.value && document.activeElement?.id !== "omnibox") void ipc.uiFocusTab();
     wasOpen.current = paletteOpen.value;
   }, [paletteOpen.value]);
 

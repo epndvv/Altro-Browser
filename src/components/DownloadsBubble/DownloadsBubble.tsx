@@ -14,7 +14,9 @@ export function DownloadsBubble() {
   if (!downloadsOpen.value) return null;
 
   const items = downloads.value.slice().reverse().slice(0, 6);
-  const activeCount = downloads.value.filter((item) => item.state === "active").length;
+  const activeCount = downloads.value.filter(
+    (item) => item.state === "active" || item.state === "paused",
+  ).length;
 
   const close = () => {
     downloadsOpen.value = false;
@@ -53,7 +55,16 @@ export function DownloadsBubble() {
             {items.map((item) => (
               <div key={item.id} class="download-row">
                 <span class={`download-mark is-${item.state}`}>
-                  <Icon name={item.state === "completed" ? "check" : "download"} size={13} />
+                  <Icon
+                    name={
+                      item.state === "completed"
+                        ? "check"
+                        : item.state === "failed" || item.state === "cancelled"
+                          ? "close"
+                          : "download"
+                    }
+                    size={13}
+                  />
                 </span>
                 <div class="download-body">
                   <div class="download-title-row">
@@ -82,7 +93,7 @@ export function DownloadsBubble() {
           type="button"
           onClick={() => {
             close();
-            void openInNewTab("lumen://downloads");
+            void openInNewTab("altro://downloads");
           }}
         >
           Все загрузки

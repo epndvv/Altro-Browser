@@ -19,7 +19,6 @@ export type IconName =
   | "link"
   | "pin"
   | "enter"
-  | "lupin"
   | "minimize"
   | "maximize"
   | "restore";
@@ -46,8 +45,6 @@ const paths: Record<IconName, string> = {
   link: "M10 13a5 5 0 0 0 7.5.5l2-2a5 5 0 0 0-7-7l-1 1M14 11a5 5 0 0 0-7.5-.5l-2 2a5 5 0 0 0 7 7l1-1",
   pin: "M9 4h6l-1 6 3 3v2H7v-2l3-3-1-6ZM12 15v5",
   enter: "M9 10 4 15l5 5M4 15h9a7 7 0 0 0 7-7V4",
-  lupin:
-    "M8 9h8l1 6H7l1-6ZM6 15h12M9.5 15c-1 1.3-1.5 3-1.5 4.7 0 2.3 1.8 4 4 4s4-1.7 4-4c0-1.7-.5-3.4-1.5-4.7M14.2 17.6a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4ZM16.3 21c.4 1.3 0 2.1-1 2.6",
   minimize: "M5 12h14",
   maximize: "M5 5h14v14H5Z",
   restore: "M9 5h10v10H9ZM5 9h10v10H5Z",

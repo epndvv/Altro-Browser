@@ -18,11 +18,11 @@ const composition = compositions.find((item) => item.id === 'Promo');
 if (!composition) throw new Error('Composition Promo not found');
 
 const labels = new Map([
-  [8, '01-lupin-browser-rise'],
-  [18, '02-lupin-browser-hold'],
+  [8, '01-altro-browser-rise'],
+  [18, '02-altro-browser-hold'],
   [23, '03-headline-exit-mid'],
   [42, '04-icon-move-mid'],
-  [66, '05-icon-landed-lupin'],
+  [66, '05-icon-landed-altro'],
   [82, '06-zakladki-rise'],
   [92, '07-zakladki-hold'],
   [99, '08-zakladki-exit-mid'],

@@ -13,6 +13,22 @@ pub enum NavTarget {
 const SEARCH_URL: &str = "https://www.google.com/search?q=";
 const SEARCH_HOME: &str = "https://www.google.com/";
 
+/// Канонический адрес встроенной страницы. Предыдущую схему `lumen://`
+/// принимаем как алиас для сохранённых сессий и внешних ссылок.
+pub fn canonical_internal_url(value: &str) -> Option<&'static str> {
+    let lower = value.to_ascii_lowercase();
+    let rest = lower
+        .strip_prefix("lumen://")
+        .or_else(|| lower.strip_prefix("altro://"))?;
+    match rest {
+        "newtab" => Some("altro://newtab"),
+        "history" => Some("altro://history"),
+        "downloads" => Some("altro://downloads"),
+        "settings" => Some("altro://settings"),
+        _ => None,
+    }
+}
+
 /// Превращает то, что пользователь набрал, в адрес или поисковый запрос.
 pub fn normalize_input(input: &str) -> NavTarget {
     let value = input.trim();
@@ -20,17 +36,8 @@ pub fn normalize_input(input: &str) -> NavTarget {
         return NavTarget::Web(SEARCH_HOME.to_string());
     }
 
-    if value.eq_ignore_ascii_case("lumen://newtab") {
-        return NavTarget::Internal("lumen://newtab");
-    }
-    if value.eq_ignore_ascii_case("lumen://history") {
-        return NavTarget::Internal("lumen://history");
-    }
-    if value.eq_ignore_ascii_case("lumen://downloads") {
-        return NavTarget::Internal("lumen://downloads");
-    }
-    if value.eq_ignore_ascii_case("lumen://settings") {
-        return NavTarget::Internal("lumen://settings");
+    if let Some(page) = canonical_internal_url(value) {
+        return NavTarget::Internal(page);
     }
 
     // Уже полноценный адрес.
@@ -64,8 +71,7 @@ pub fn normalize_bookmark_url(input: &str) -> AppResult<String> {
     } else {
         format!("https://{value}")
     };
-    let url = Url::parse(&candidate)
-        .map_err(|_| AppError::new("Некорректный адрес"))?;
+    let url = Url::parse(&candidate).map_err(|_| AppError::new("Некорректный адрес"))?;
     if !matches!(url.scheme(), "http" | "https") || !url.has_host() {
         return Err(AppError::new("Разрешены только http и https"));
     }
@@ -95,7 +101,9 @@ fn percent_encode(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{host_of_url, normalize_bookmark_url, normalize_input, NavTarget};
+    use super::{
+        canonical_internal_url, host_of_url, normalize_bookmark_url, normalize_input, NavTarget,
+    };
 
     #[test]
     fn keeps_valid_http_urls() {
@@ -132,9 +140,26 @@ mod tests {
     #[test]
     fn recognises_newtab_page() {
         assert_eq!(
-            normalize_input(" lumen://newtab "),
-            NavTarget::Internal("lumen://newtab")
+            normalize_input(" altro://newtab "),
+            NavTarget::Internal("altro://newtab")
         );
+    }
+
+    #[test]
+    fn legacy_internal_scheme_redirects_to_altro() {
+        assert_eq!(
+            normalize_input("lumen://history"),
+            NavTarget::Internal("altro://history")
+        );
+        assert_eq!(
+            canonical_internal_url("LUMEN://Settings"),
+            Some("altro://settings")
+        );
+        assert_eq!(
+            canonical_internal_url("altro://downloads"),
+            Some("altro://downloads")
+        );
+        assert_eq!(canonical_internal_url("lumen://unknown"), None);
     }
 
     #[test]

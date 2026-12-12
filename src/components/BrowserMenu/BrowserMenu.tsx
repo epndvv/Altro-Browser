@@ -1,4 +1,5 @@
 import {
+  addPrivateTab,
   addTab,
   clearHistory,
   menuOpen,
@@ -23,24 +24,31 @@ export function BrowserMenu() {
   const items: MenuItem[] = [
     { id: "new", label: "Новая вкладка", hint: "Ctrl+T", icon: "plus", run: () => void addTab() },
     {
+      id: "private",
+      label: "Приватная вкладка",
+      hint: "Ctrl+Shift+N",
+      icon: "moon",
+      run: () => void addPrivateTab(),
+    },
+    {
       id: "history",
       label: "История",
       hint: "Ctrl+H",
       icon: "search",
-      run: () => void openInNewTab("lumen://history"),
+      run: () => void openInNewTab("altro://history"),
     },
     {
       id: "downloads",
       label: "Загрузки",
       hint: "Ctrl+J",
       icon: "download",
-      run: () => void openInNewTab("lumen://downloads"),
+      run: () => void openInNewTab("altro://downloads"),
     },
     {
       id: "settings",
       label: "Настройки",
       icon: "command",
-      run: () => void openInNewTab("lumen://settings"),
+      run: () => void openInNewTab("altro://settings"),
     },
     { id: "reload", label: "Обновить", hint: "Ctrl+R", icon: "reload", run: () => void navReload() },
     {

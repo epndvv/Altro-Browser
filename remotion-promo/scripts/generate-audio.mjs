@@ -1,5 +1,5 @@
 /**
- * Generates the complete LUPIN sonic identity as real 48 kHz / 16-bit WAV files.
+ * Generates the complete ALTRO sonic identity as real 48 kHz / 16-bit WAV files.
  * Everything is synthesised deterministically: no downloaded music, no silent stubs.
  */
 import fs from 'node:fs/promises';

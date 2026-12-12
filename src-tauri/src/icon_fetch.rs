@@ -372,7 +372,10 @@ fn resolve_once(host: &str, port: u16) -> Option<Vec<SocketAddr>> {
         return None;
     }
     // Хотя бы один запрещённый адрес — весь хост считаем недоступным.
-    if !addresses.iter().all(|address| address_allowed(address.ip())) {
+    if !addresses
+        .iter()
+        .all(|address| address_allowed(address.ip()))
+    {
         return None;
     }
     Some(addresses)
@@ -427,13 +430,13 @@ fn extract_candidates(html: &str, page: &Url) -> Vec<Candidate> {
             continue;
         };
         let rels: Vec<&str> = rel.split_whitespace().collect();
-        let is_manifest = rels.iter().any(|item| item.eq_ignore_ascii_case("manifest"));
+        let is_manifest = rels
+            .iter()
+            .any(|item| item.eq_ignore_ascii_case("manifest"));
         let is_apple = rels
             .iter()
             .any(|item| item.eq_ignore_ascii_case("apple-touch-icon"));
-        let is_icon = rels
-            .iter()
-            .any(|item| item.eq_ignore_ascii_case("icon"));
+        let is_icon = rels.iter().any(|item| item.eq_ignore_ascii_case("icon"));
         if !is_manifest && !is_apple && !is_icon {
             continue;
         }
@@ -588,7 +591,11 @@ fn ico_size(bytes: &[u8]) -> Option<(u32, u32)> {
         if offset + 8 > bytes.len() {
             break;
         }
-        let width = if bytes[offset] == 0 { 256 } else { bytes[offset] as u32 };
+        let width = if bytes[offset] == 0 {
+            256
+        } else {
+            bytes[offset] as u32
+        };
         let height = if bytes[offset + 1] == 0 {
             256
         } else {
@@ -607,7 +614,9 @@ pub(crate) fn data_url_dimensions(data_url: &str) -> Option<(Option<u32>, Option
     use base64::Engine;
     let body = data_url.strip_prefix("data:")?;
     let (mime, payload) = body.split_once(";base64,")?;
-    let bytes = base64::engine::general_purpose::STANDARD.decode(payload).ok()?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(payload)
+        .ok()?;
     match mime {
         "image/png" => png_size(&bytes).map(|(w, h)| (Some(w), Some(h))),
         "image/jpeg" => jpeg_size(&bytes).map(|(w, h)| (Some(w), Some(h))),
@@ -782,10 +791,10 @@ mod windows_http {
     use windows::Win32::Networking::WinHttp::{
         WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders,
         WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption,
-        WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_OPTION_CONNECT_TIMEOUT,
-        WINHTTP_OPTION_RECEIVE_TIMEOUT, WINHTTP_OPTION_REDIRECT_POLICY,
-        WINHTTP_OPTION_REDIRECT_POLICY_NEVER, WINHTTP_OPTION_SEND_TIMEOUT,
-        WINHTTP_OPEN_REQUEST_FLAGS, WINHTTP_QUERY_CONTENT_TYPE, WINHTTP_QUERY_FLAG_NUMBER,
+        WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_OPEN_REQUEST_FLAGS,
+        WINHTTP_OPTION_CONNECT_TIMEOUT, WINHTTP_OPTION_RECEIVE_TIMEOUT,
+        WINHTTP_OPTION_REDIRECT_POLICY, WINHTTP_OPTION_REDIRECT_POLICY_NEVER,
+        WINHTTP_OPTION_SEND_TIMEOUT, WINHTTP_QUERY_CONTENT_TYPE, WINHTTP_QUERY_FLAG_NUMBER,
         WINHTTP_QUERY_LOCATION, WINHTTP_QUERY_STATUS_CODE,
     };
 
@@ -972,7 +981,7 @@ mod windows_http {
         deadline: Deadline,
     ) -> Option<Response> {
         let secure = url.scheme() == "https";
-        let agent = wide("Lupin/0.1 (favicon)");
+        let agent = wide("AltroBrowser/0.1 (favicon)");
         let host_wide = wide(connect_host);
         let verb = wide("GET");
         let path = wide(&format!(
@@ -1035,9 +1044,21 @@ mod windows_http {
             if connect_ms == 0 || receive_ms == 0 {
                 return None;
             }
-            set_u32(request as *const c_void, WINHTTP_OPTION_CONNECT_TIMEOUT, connect_ms);
-            set_u32(request as *const c_void, WINHTTP_OPTION_SEND_TIMEOUT, connect_ms);
-            set_u32(request as *const c_void, WINHTTP_OPTION_RECEIVE_TIMEOUT, receive_ms);
+            set_u32(
+                request as *const c_void,
+                WINHTTP_OPTION_CONNECT_TIMEOUT,
+                connect_ms,
+            );
+            set_u32(
+                request as *const c_void,
+                WINHTTP_OPTION_SEND_TIMEOUT,
+                connect_ms,
+            );
+            set_u32(
+                request as *const c_void,
+                WINHTTP_OPTION_RECEIVE_TIMEOUT,
+                receive_ms,
+            );
             let never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER.to_ne_bytes();
             if WinHttpSetOption(
                 Some(request as *const c_void),
@@ -1106,7 +1127,11 @@ mod windows_http {
         }
     }
 
-    pub(crate) fn http_get(url: &Url, max_bytes: usize, deadline: Deadline) -> Option<HttpResponse> {
+    pub(crate) fn http_get(
+        url: &Url,
+        max_bytes: usize,
+        deadline: Deadline,
+    ) -> Option<HttpResponse> {
         let mut current = url.clone();
         for _ in 0..=MAX_REDIRECTS {
             if deadline.expired() {
@@ -1136,7 +1161,11 @@ mod windows_http {
 #[cfg(not(windows))]
 mod windows_http {
     use super::*;
-    pub(crate) fn http_get(_url: &Url, _max_bytes: usize, _deadline: Deadline) -> Option<HttpResponse> {
+    pub(crate) fn http_get(
+        _url: &Url,
+        _max_bytes: usize,
+        _deadline: Deadline,
+    ) -> Option<HttpResponse> {
         None
     }
 }
@@ -1166,33 +1195,44 @@ mod tests {
         assert_eq!(candidates[0].kind, Kind::Svg);
         assert_eq!(candidates[0].url.as_str(), "https://example.com/vector.svg");
         assert_eq!(candidates[1].kind, Kind::AppleTouch);
-        assert_eq!(
-            candidates[1].url.as_str(),
-            "https://example.com/apple.png"
-        );
+        assert_eq!(candidates[1].url.as_str(), "https://example.com/apple.png");
         assert!(candidates.iter().any(|item| item.kind == Kind::Manifest));
         assert!(candidates.iter().any(|item| item.kind == Kind::Fallback));
     }
 
     #[test]
     fn private_and_non_http_urls_are_rejected() {
-        assert!(!url_shape_allowed(&Url::parse("file:///C:/temp/icon.png").unwrap()));
-        assert!(!url_shape_allowed(&Url::parse("http://127.0.0.1/icon.png").unwrap()));
-        assert!(!url_shape_allowed(&Url::parse("http://192.168.1.1/icon.png").unwrap()));
-        assert!(!url_shape_allowed(&Url::parse("http://[::1]/icon.png").unwrap()));
-        assert!(!url_shape_allowed(&Url::parse("http://localhost/icon.png").unwrap()));
-        assert!(!url_shape_allowed(&Url::parse("http://169.254.169.254/icon.png").unwrap()));
-        assert!(!url_shape_allowed(&Url::parse("http://user:pass@example.com/i.png").unwrap()));
+        assert!(!url_shape_allowed(
+            &Url::parse("file:///C:/temp/icon.png").unwrap()
+        ));
+        assert!(!url_shape_allowed(
+            &Url::parse("http://127.0.0.1/icon.png").unwrap()
+        ));
+        assert!(!url_shape_allowed(
+            &Url::parse("http://192.168.1.1/icon.png").unwrap()
+        ));
+        assert!(!url_shape_allowed(
+            &Url::parse("http://[::1]/icon.png").unwrap()
+        ));
+        assert!(!url_shape_allowed(
+            &Url::parse("http://localhost/icon.png").unwrap()
+        ));
+        assert!(!url_shape_allowed(
+            &Url::parse("http://169.254.169.254/icon.png").unwrap()
+        ));
+        assert!(!url_shape_allowed(
+            &Url::parse("http://user:pass@example.com/i.png").unwrap()
+        ));
         // Форма нормального адреса проверяется без обращения к сети.
-        assert!(url_shape_allowed(&Url::parse("https://example.com/icon.png").unwrap()));
+        assert!(url_shape_allowed(
+            &Url::parse("https://example.com/icon.png").unwrap()
+        ));
     }
 
     #[test]
     fn internal_addresses_are_blocked() {
         use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-        let v4 = |a: u8, b: u8, c: u8, d: u8| {
-            IpAddr::V4(Ipv4Addr::new(a, b, c, d))
-        };
+        let v4 = |a: u8, b: u8, c: u8, d: u8| IpAddr::V4(Ipv4Addr::new(a, b, c, d));
         // Сам компьютер, локальные сети, link-local, CGNAT и служебные.
         assert!(!address_allowed(v4(127, 0, 0, 1)));
         assert!(!address_allowed(v4(10, 1, 2, 3)));
@@ -1204,10 +1244,16 @@ mod tests {
         assert!(!address_allowed(v4(224, 0, 0, 1)));
         assert!(!address_allowed(v4(255, 255, 255, 255)));
         assert!(!address_allowed(IpAddr::V6(Ipv6Addr::LOCALHOST)));
-        assert!(!address_allowed(IpAddr::V6(Ipv6Addr::new(0xfc00, 0, 0, 0, 0, 0, 0, 1))));
-        assert!(!address_allowed(IpAddr::V6(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1))));
+        assert!(!address_allowed(IpAddr::V6(Ipv6Addr::new(
+            0xfc00, 0, 0, 0, 0, 0, 0, 1
+        ))));
+        assert!(!address_allowed(IpAddr::V6(Ipv6Addr::new(
+            0xfe80, 0, 0, 0, 0, 0, 0, 1
+        ))));
         // ::ffff:127.0.0.1 — это тоже локальный адрес.
-        assert!(!address_allowed(IpAddr::V6(Ipv6Addr::new(0, 0, 0, 0, 0, 0xffff, 0x7f00, 1))));
+        assert!(!address_allowed(IpAddr::V6(Ipv6Addr::new(
+            0, 0, 0, 0, 0, 0xffff, 0x7f00, 1
+        ))));
         // Обычные публичные адреса разрешены.
         assert!(address_allowed(v4(8, 8, 8, 8)));
         assert!(address_allowed(v4(1, 1, 1, 1)));
@@ -1258,7 +1304,8 @@ mod tests {
     }
 
     #[test]
-    fn failed_urls_are_not_retried_immediately() {        let key = "https://example.invalid/never-works";
+    fn failed_urls_are_not_retried_immediately() {
+        let key = "https://example.invalid/never-works";
         assert!(!failed_recently(key));
         mark_failed(key);
         assert!(failed_recently(key));

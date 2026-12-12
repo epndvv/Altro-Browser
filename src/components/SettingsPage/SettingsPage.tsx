@@ -1,8 +1,12 @@
 import { applyTheme, clearHistory, history, paletteOpen, theme } from "../../store/app";
+import { checkForUpdates, runningVersion, updatePhase, updateStatusText } from "../../updater";
 import { Icon } from "../ui/Icon";
 
 const hotkeys = [
   ["Ctrl+T", "Новая вкладка"],
+  ["Ctrl+Tab / Ctrl+Shift+Tab", "Следующая / предыдущая вкладка"],
+  ["Ctrl+1…8 / Ctrl+9", "Вкладка по номеру / последняя"],
+  ["Ctrl+колесо / + / − / 0", "Масштаб страницы / сброс"],
   ["Ctrl+W", "Закрыть вкладку"],
   ["Ctrl+L", "Адресная строка"],
   ["Ctrl+K", "Командная палитра"],
@@ -80,9 +84,29 @@ export function SettingsPage() {
         </section>
 
         <section class="settings-section">
+          <h2>Обновления</h2>
+          <div class="settings-row">
+            <span>
+              <strong>Версия браузера {runningVersion.value}</strong>
+              <small>{updateStatusText()}</small>
+            </span>
+            <button
+              class="secondary-btn"
+              type="button"
+              disabled={
+                ["checking", "downloading", "installing"].includes(updatePhase.value)
+              }
+              onClick={() => void checkForUpdates()}
+            >
+              {updatePhase.value === "ready" ? "Показать обновление" : "Проверить обновления"}
+            </button>
+          </div>
+        </section>
+
+        <section class="settings-section">
           <h2>О браузере</h2>
           <p class="settings-about">
-            Lupin — минималистичный браузер на Tauri 2 и Rust. Страницы рисует системный WebView2,
+            Altro Browser — минималистичный браузер на Tauri 2 и Rust. Страницы рисует системный WebView2,
             интерфейс и состояние вкладок написаны на Rust и Preact. Без телеметрии и облачных сервисов.
           </p>
           <button

@@ -57,7 +57,7 @@ export const Intro: React.FC = () => {
             color: palette.text,
           }}
         >
-          Lupin
+          Altro
         </div>
       </Fade>
       <Fade delay={20}>
@@ -162,7 +162,7 @@ export const Lightweight: React.FC = () => {
         <Card
           delay={12}
           title="Системный WebView2"
-          body="Движок уже есть в Windows — Lupin не таскает его с собой."
+          body="Движок уже есть в Windows — Altro не таскает его с собой."
         />
         <Card
           delay={20}
@@ -210,7 +210,7 @@ export const TabsScene: React.FC = () => (
     <BrowserMock
       tabs={['Новая вкладка', 'example.com', 'Документы']}
       loadingTab={1}
-      url="lumen://newtab"
+      url="altro://newtab"
     >
       <div style={{display: 'flex', flexDirection: 'column', gap: 14}}>
         <MockLine>
@@ -265,7 +265,7 @@ export const HistoryScene: React.FC = () => (
     title="Всё под рукой"
     description="История с поиском и группировкой по датам, закладки в один клик по звёздочке. Всё сохраняется между запусками."
   >
-    <BrowserMock tabs={['История']} active={0} url="lumen://history">
+    <BrowserMock tabs={['История']} active={0} url="altro://history">
       <div style={{display: 'flex', flexDirection: 'column', gap: 12}}>
         <div style={{color: palette.accent, fontSize: 20, letterSpacing: 2}}>
           СЕГОДНЯ
@@ -304,7 +304,7 @@ export const DownloadsScene: React.FC = () => {
       title="Загрузки"
       description="Точный процент и объём из WebView2, активные задачи в тулбаре и кнопки «Открыть» / «Показать в папке»."
     >
-      <BrowserMock tabs={['Загрузки']} url="lumen://downloads">
+      <BrowserMock tabs={['Загрузки']} url="altro://downloads">
         <div style={{display: 'flex', flexDirection: 'column', gap: 22}}>
           <MockLine>
             <span>документ.pdf</span>
@@ -330,7 +330,7 @@ export const ControlsScene: React.FC = () => (
     title="Под контролем"
     description="Тёмная и светлая тема, командная палитра Ctrl+K и горячие клавиши для всего важного."
   >
-    <BrowserMock tabs={['Настройки']} url="lumen://settings">
+    <BrowserMock tabs={['Настройки']} url="altro://settings">
       <div style={{display: 'flex', flexDirection: 'column', gap: 12}}>
         <MockLine>
           <span>Тема</span>
@@ -362,7 +362,7 @@ export const PagesScene: React.FC = () => (
     title="Без лишнего"
     description="Новая вкладка, история, загрузки и настройки рисуются хромом без отдельного WebView — поиск сразу с подсказками."
   >
-    <BrowserMock tabs={['Новая вкладка']} url="lumen://newtab">
+    <BrowserMock tabs={['Новая вкладка']} url="altro://newtab">
       <div style={{display: 'flex', flexDirection: 'column', gap: 20}}>
         <div
           style={{
@@ -379,10 +379,10 @@ export const PagesScene: React.FC = () => (
           Поиск или адрес…
         </div>
         <div style={{display: 'flex', flexWrap: 'wrap', gap: 12}}>
-          <Chip>lumen://newtab</Chip>
-          <Chip>lumen://history</Chip>
-          <Chip>lumen://downloads</Chip>
-          <Chip>lumen://settings</Chip>
+          <Chip>altro://newtab</Chip>
+          <Chip>altro://history</Chip>
+          <Chip>altro://downloads</Chip>
+          <Chip>altro://settings</Chip>
         </div>
         <div style={{color: palette.muted, fontSize: 20}}>
           Подсказки по истории и закладкам
@@ -418,7 +418,7 @@ export const Outro: React.FC = () => {
           color: palette.text,
         }}
       >
-        Lupin
+        Altro
       </div>
       <div style={{marginTop: 12, fontSize: 32, color: palette.muted}}>
         лёгкий браузер с характером

@@ -20,14 +20,34 @@ export function hostOf(url: string): string {
   }
 }
 
+/** Ключ общего кэша иконок: домен без `www.` в нижнем регистре. */
+export function faviconKeyOf(url: string): string {
+  return hostOf(url).toLowerCase();
+}
+
+export function formatSpeed(bytesPerSecond: number): string {
+  return `${formatBytes(bytesPerSecond)}/с`;
+}
+
 export function statusOf(item: DownloadEntry): string {
   if (item.state === "active") {
+    const speed = item.speed && item.speed > 0 ? ` · ${formatSpeed(item.speed)}` : "";
     if (item.progress !== null && item.totalBytes) {
-      return `${Math.round(item.progress)}% · ${formatBytes(item.receivedBytes)} / ${formatBytes(item.totalBytes)}`;
+      return `${Math.round(item.progress)}% · ${formatBytes(item.receivedBytes)} / ${formatBytes(item.totalBytes)}${speed}`;
     }
-    return `${formatBytes(item.receivedBytes)} · Загружается…`;
+    return `${formatBytes(item.receivedBytes)} · Загружается…${speed}`;
   }
-  if (item.state === "failed") return "Не удалось загрузить";
+  if (item.state === "paused") {
+    if (item.totalBytes) {
+      return `Пауза · ${formatBytes(item.receivedBytes)} / ${formatBytes(item.totalBytes)}`;
+    }
+    return `Пауза · ${formatBytes(item.receivedBytes)}`;
+  }
+  if (item.state === "cancelled") return "Отменено";
+  if (item.state === "failed") {
+    return item.canResume ? "Прервано · можно продолжить" : "Не удалось загрузить";
+  }
+  if (item.deleted) return "Файл удалён с устройства";
   return `Завершено · ${formatBytes(item.receivedBytes)}`;
 }
 

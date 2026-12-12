@@ -1,8 +1,8 @@
 {
-  "name": "lupin-promo",
+  "name": "altro-promo",
   "private": true,
   "version": "0.1.0",
-  "description": "Промо-ролик браузера Lupin на Remotion",
+  "description": "Промо-ролик браузера Altro на Remotion",
   "scripts": {
     "dev": "remotion studio src/index.ts",
     "render": "remotion render src/index.ts Promo out/promo.mp4",

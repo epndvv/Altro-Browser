@@ -58,13 +58,13 @@ export const Scene01IconToWindow: React.FC = () => {
               zIndex: 20,
             }}
           >
-            LUPIN
+            ALTRO
           </div>
         </>
       )}
 
       <Headline
-        words={[{text: 'Lupin'}, {text: 'Browser', gold: true}]}
+        words={[{text: 'Altro'}, {text: 'Browser', gold: true}]}
         start={S1.headlineIn}
         holdUntil={S1.headlineHold}
         exitUntil={S1.headlineOut}

@@ -240,7 +240,7 @@ export const ProductChrome: React.FC<{
                     style={{width: 14, height: 14, objectFit: 'contain'}}
                   />
                 ) : tab.pinned ? (
-                  <Icon name="lupin" size={12} color="currentColor" />
+                  <Icon name="altro" size={12} color="currentColor" />
                 ) : (
                   tab.mark
                 )}

@@ -11,6 +11,7 @@ import { NavBar } from "../components/NavBar/NavBar";
 import { Omnibox } from "../components/Omnibox/Omnibox";
 import { TabContextMenu } from "../components/TabContextMenu/TabContextMenu";
 import { TabStrip } from "../components/TabStrip/TabStrip";
+import { UpdateNotice } from "../components/UpdateNotice/UpdateNotice";
 import {
   toggleMaximizeWindow,
   WindowControls,
@@ -34,10 +35,13 @@ import {
   openInNewTab,
   paletteOpen,
   reopenClosedTab,
+  suggestOpen,
+  switchTab,
   tabMenu,
   theme,
   toggleBookmark,
 } from "../store/app";
+import { startUpdateChecks, updateNoticeOpen } from "../updater";
 import { focusOmnibox } from "../utils/dom";
 
 function isTyping(target: EventTarget | null): boolean {
@@ -51,8 +55,10 @@ function isTyping(target: EventTarget | null): boolean {
 }
 
 type ShortcutAction =
+  | `tab-${number}` | "next-tab" | "previous-tab" | "zoom-in" | "zoom-out" | "zoom-reset"
   | "palette"
   | "new-tab"
+  | "new-private-tab"
   | "reopen-tab"
   | "close-tab"
   | "omnibox"
@@ -65,7 +71,16 @@ type ShortcutAction =
   | "escape";
 
 /** Одно место для хоткеев: клавиатура хрома и события из вкладок. */
-function runShortcut(action: ShortcutAction): void {
+function runShortcut(action: ShortcutAction, fromPage = false): void {
+  if (/^tab-[1-9]$/.test(action) || action === "next-tab" || action === "previous-tab") {
+    void switchTab(action);
+    return;
+  }
+  if (action.startsWith("zoom-")) {
+    const id = activeTabId.value;
+    if (id) void ipc.pageZoom(id, action === "zoom-in" ? 1 : action === "zoom-out" ? -1 : 0);
+    return;
+  }
   switch (action) {
     case "palette":
       menuOpen.value = false;
@@ -73,7 +88,10 @@ function runShortcut(action: ShortcutAction): void {
       paletteOpen.value = !paletteOpen.value;
       break;
     case "new-tab":
-      void addTab();
+      void addTab(false, fromPage);
+      break;
+    case "new-private-tab":
+      void addTab(true, fromPage);
       break;
     case "reopen-tab":
       void reopenClosedTab();
@@ -96,13 +114,13 @@ function runShortcut(action: ShortcutAction): void {
       menuOpen.value = false;
       tabMenu.value = null;
       downloadsOpen.value = false;
-      void openInNewTab("lumen://history");
+      void openInNewTab("altro://history");
       break;
     case "downloads":
       menuOpen.value = false;
       tabMenu.value = null;
       downloadsOpen.value = false;
-      void openInNewTab("lumen://downloads");
+      void openInNewTab("altro://downloads");
       break;
     case "back":
       void navBack();
@@ -127,14 +145,20 @@ export function App() {
     let dispose: (() => void) | undefined;
 
     void (async () => {
-      dispose = await onSnapshot(applySnapshot);
-      if (disposed) {
-        dispose();
-        return;
-      }
+      try {
+        dispose = await onSnapshot(applySnapshot);
+        if (disposed) {
+          dispose();
+          return;
+        }
 
-      const initial = await ipc.snapshot();
-      applySnapshot(initial.tabs.length > 0 ? initial : await ipc.tabNew());
+        const initial = await ipc.snapshot();
+        if (disposed) return;
+        const snapshot = initial.tabs.length > 0 ? initial : await ipc.tabNew();
+        if (!disposed) applySnapshot(snapshot);
+      } catch (error) {
+        console.error("Не удалось инициализировать состояние браузера", error);
+      }
     })();
 
     return () => {
@@ -142,6 +166,9 @@ export function App() {
       dispose?.();
     };
   }, []);
+
+  // Проверяем обновления после старта и затем раз в несколько часов.
+  useEffect(() => startUpdateChecks(), []);
 
   // При новой загрузке сами открываем панель — как в Chrome.
   const knownDownloads = useRef<Set<string> | null>(null);
@@ -171,11 +198,18 @@ export function App() {
       const key = event.key.toLowerCase();
       const pressed = (physical: string, letter: string) =>
         code === physical || key === letter;
-      const mod = event.ctrlKey || event.metaKey;
+      if (event.isComposing || event.getModifierState("AltGraph")) return;
+      const mod = !event.altKey && (event.ctrlKey || event.metaKey);
 
       let action: ShortcutAction | undefined;
-      if (mod && pressed("KeyK", "k")) action = "palette";
+      if (mod && key === "tab") action = event.shiftKey ? "previous-tab" : "next-tab";
+      else if (mod && !event.shiftKey && /^Digit[1-9]$/.test(code)) action = `tab-${Number(code.slice(-1))}`;
+      else if (mod && (key === "+" || key === "=")) action = "zoom-in";
+      else if (mod && key === "-") action = "zoom-out";
+      else if (mod && key === "0") action = "zoom-reset";
+      else if (mod && pressed("KeyK", "k")) action = "palette";
       else if (mod && event.shiftKey && pressed("KeyT", "t")) action = "reopen-tab";
+      else if (mod && event.shiftKey && pressed("KeyN", "n")) action = "new-private-tab";
       else if (mod && pressed("KeyT", "t")) action = "new-tab";
       else if (mod && pressed("KeyW", "w")) action = "close-tab";
       else if (mod && pressed("KeyL", "l")) action = "omnibox";
@@ -194,7 +228,7 @@ export function App() {
 
       if (action) {
         event.preventDefault();
-        runShortcut(action);
+        if (!event.repeat || action.startsWith("zoom-")) runShortcut(action);
       }
     };
 
@@ -204,8 +238,8 @@ export function App() {
     let unlisten: (() => void) | undefined;
     if (isDesktop) {
       void listen<string>(HOTKEY_EVENT, (event) => {
-        runShortcut(event.payload as ShortcutAction);
-      }).then((remove) => {
+        runShortcut(event.payload as ShortcutAction, true);
+      }, { target: "chrome" }).then((remove) => {
         if (disposed) remove();
         else unlisten = remove;
       });
@@ -219,22 +253,33 @@ export function App() {
   }, []);
 
   const overlayOpen =
-    paletteOpen.value || menuOpen.value || tabMenu.value !== null || downloadsOpen.value;
+    paletteOpen.value ||
+    menuOpen.value ||
+    tabMenu.value !== null ||
+    downloadsOpen.value ||
+    suggestOpen.value || updateNoticeOpen.value;
   const activeDownloads = downloads.value.filter((item) => item.state === "active").length;
 
   useEffect(() => {
-    void ipc.uiOverlay(overlayOpen);
+    void ipc.uiOverlay(overlayOpen).catch((error) => {
+      console.error("Не удалось переключить overlay хрома", error);
+    });
   }, [overlayOpen]);
 
   const page = activeTab.value?.url ?? "";
   let content;
-  if (!page || page === "lumen://newtab") {
+  if (activeTab.value?.loadError) {
+    content = <main class="internal-page"><div class="internal-inner" role="alert">
+      <h1>Страница не открыта</h1><p>{activeTab.value.loadError}</p>
+      <button class="secondary-btn" onClick={() => void navReload()}>Повторить</button>
+    </div></main>;
+  } else if (!page || page === "altro://newtab") {
     content = <NewTab />;
-  } else if (page === "lumen://history") {
+  } else if (page === "altro://history") {
     content = <HistoryPage />;
-  } else if (page === "lumen://downloads") {
+  } else if (page === "altro://downloads") {
     content = <DownloadsPage />;
-  } else if (page === "lumen://settings") {
+  } else if (page === "altro://settings") {
     content = <SettingsPage />;
   } else {
     content = <div class="page-space" aria-hidden="true" />;
@@ -266,7 +311,7 @@ export function App() {
               title={activeBookmarked.value ? "Убрать закладку · Ctrl+D" : "Добавить закладку · Ctrl+D"}
               aria-label="Закладка"
               aria-pressed={activeBookmarked.value}
-              disabled={!activeTab.value || activeTab.value.url === "lumen://newtab"}
+              disabled={!activeTab.value || activeTab.value.url === "altro://newtab"}
               onClick={() => void toggleBookmark()}
             >
               <Icon name="star" size={15} class={activeBookmarked.value ? "star-filled" : undefined} />
@@ -322,6 +367,7 @@ export function App() {
       <BrowserMenu />
       <TabContextMenu />
       <DownloadsBubble />
+      <UpdateNotice />
     </div>
   );
 }

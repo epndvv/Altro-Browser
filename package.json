@@ -1,23 +1,28 @@
 {
-  "name": "lupin-browser",
+  "name": "altro-browser",
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Lupin — минималистичный браузер на Tauri + Rust",
+  "description": "Altro Browser — минималистичный браузер на Tauri + Rust",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "tauri:cli": "tauri",
+    "tauri:build": "node scripts/tauri-build.mjs build",
+    "installer:windows": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File installer/windows/build.ps1",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "node scripts/tauri-build.mjs"
   },
   "dependencies": {
     "@preact/signals": "^2.0.0",
-    "@tauri-apps/api": "^2.0.0",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-process": "^2.0.0",
+    "@tauri-apps/plugin-updater": "^2.0.0",
     "preact": "^10.24.0"
   },
   "devDependencies": {
     "@preact/preset-vite": "^2.9.0",
-    "@tauri-apps/cli": "^2.0.0",
+    "@tauri-apps/cli": "^2.13.0",
     "typescript": "^5.7.0",
     "vite": "^6.0.0"
   }

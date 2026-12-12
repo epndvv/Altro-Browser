@@ -3,7 +3,6 @@ import appIcon from "../../../app-icon-128.png";
 import {
   bookmarks,
   copyText,
-  history,
   navigate,
   openInNewTab,
   removeBookmark,
@@ -11,6 +10,8 @@ import {
 } from "../../store/app";
 import type { Bookmark } from "../../ipc/bridge";
 import { hostOf } from "../../utils/downloads";
+import { SuggestionList } from "../SearchSuggest/SuggestionList";
+import { useSearchSuggest } from "../SearchSuggest/useSearchSuggest";
 import { Icon, type IconName } from "../ui/Icon";
 
 interface BookmarkDraft {
@@ -37,14 +38,24 @@ function initialOf(item: Bookmark): string {
 
 export function NewTab() {
   const [value, setValue] = useState("");
-  const [selected, setSelected] = useState(-1);
   const [draft, setDraft] = useState<BookmarkDraft | null>(null);
   const [errors, setErrors] = useState<BookmarkErrors>({});
   const [saving, setSaving] = useState(false);
   const [dialogSeq, setDialogSeq] = useState(0);
   const [menu, setMenu] = useState<BookmarkMenuState | null>(null);
   const titleRef = useRef<HTMLInputElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   const saved = bookmarks.value;
+
+  const search = useSearchSuggest({
+    value,
+    onValueChange: setValue,
+    onSubmit: (target) => {
+      setValue("");
+      void navigate(target);
+    },
+    inputRef: searchRef,
+  });
 
   // Открытие диалога — отдельное событие: набор текста не должен сбрасывать фокус.
   useEffect(() => {
@@ -60,17 +71,6 @@ export function NewTab() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [menu]);
-
-  const query = value.trim().toLowerCase();
-  const suggestions = query
-    ? [...bookmarks.value, ...history.value]
-        .filter(
-          (item, index, all) =>
-            all.findIndex((other) => other.url === item.url) === index &&
-            (item.title.toLowerCase().includes(query) || item.url.toLowerCase().includes(query)),
-        )
-        .slice(0, 5)
-    : [];
 
   const openDialog = (item?: Bookmark) => {
     setMenu(null);
@@ -123,70 +123,46 @@ export function NewTab() {
         <div class="newtab-inner">
           <div class="brand">
             <img class="brand-icon" src={appIcon} alt="" draggable={false} />
-            <span>LUPIN</span>
+            <span>ALTRO</span>
           </div>
 
           <form
             class="newtab-search"
             onSubmit={(event) => {
               event.preventDefault();
-              const target =
-                selected >= 0 && suggestions[selected] ? suggestions[selected].url : value.trim();
-              if (!target) return;
-              setValue("");
-              setSelected(-1);
-              void navigate(target);
+              search.submit();
             }}
           >
             <div class="newtab-search-row">
               <Icon name="search" size={18} />
               <input
+                ref={searchRef}
                 class="newtab-search-input"
                 type="text"
                 placeholder="Введите адрес или запрос"
-                value={value}
+                value={value + search.suffix}
                 autocomplete="off"
                 spellcheck={false}
                 aria-label="Поиск на новой вкладке"
-                onInput={(event) => {
-                  setValue((event.target as HTMLInputElement).value);
-                  setSelected(-1);
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "ArrowDown" && suggestions.length > 0) {
-                    event.preventDefault();
-                    setSelected((index) => Math.min(index + 1, suggestions.length - 1));
-                  } else if (event.key === "ArrowUp" && selected >= 0) {
-                    event.preventDefault();
-                    setSelected((index) => Math.max(index - 1, -1));
-                  } else if (event.key === "Escape") {
-                    setSelected(-1);
-                  }
-                }}
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded={search.open}
+                onInput={(event) => search.change((event.target as HTMLInputElement).value)}
+                onFocus={search.focus}
+                onBlur={search.blur}
+                onKeyDown={search.keyDown}
               />
               <kbd>/</kbd>
             </div>
 
-            {suggestions.length > 0 && (
-              <div class="newtab-suggestions">
-                {suggestions.map((item, index) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    class={`newtab-suggestion${index === selected ? " is-selected" : ""}`}
-                    onMouseEnter={() => setSelected(index)}
-                    onClick={() => {
-                      setValue("");
-                      setSelected(-1);
-                      void navigate(item.url);
-                    }}
-                  >
-                    <Icon name="search" size={13} />
-                    <span>{item.title || hostOf(item.url)}</span>
-                    <small>{hostOf(item.url)}</small>
-                  </button>
-                ))}
-              </div>
+            {search.open && (
+              <SuggestionList
+                suggestions={search.suggestions}
+                selected={search.selected}
+                variant="newtab"
+                onHover={search.select}
+                onPick={search.pick}
+              />
             )}
           </form>
 

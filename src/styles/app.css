@@ -79,8 +79,7 @@ html:not([data-desktop="true"]) .app {
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted);
-  transition: background var(--dur) var(--ease), color var(--dur) var(--ease),
-    border-color var(--dur) var(--ease);
+  transition: background-color var(--dur) var(--ease);
 }
 
 .icon-btn:hover:not(:disabled) {
@@ -165,8 +164,9 @@ html:not([data-desktop="true"]) .app {
   background: transparent;
   color: var(--tab-muted);
   cursor: pointer;
-  transition: background var(--dur) var(--ease), color var(--dur) var(--ease),
-    border-color var(--dur) var(--ease);
+  user-select: none;
+  transition: transform var(--dur) var(--ease), opacity var(--dur) var(--ease),
+    background-color var(--dur) var(--ease);
   animation: tab-in var(--dur) var(--ease);
 }
 
@@ -177,7 +177,43 @@ html:not([data-desktop="true"]) .app {
 
 @keyframes tab-in {
   from { opacity: 0; transform: translateY(4px); }
-  to { opacity: 1; transform: translateY(0); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Закрытие: та же длительность, что и у сдвига соседей. */
+.tab.is-closing {
+  animation: tab-out var(--dur) var(--ease) forwards;
+  pointer-events: none;
+}
+
+@keyframes tab-out {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateY(3px); }
+}
+
+/* При выборе вкладки фон меняется мгновенно — анимируем только появление. */
+.tab.no-color-transition {
+  transition-property: transform, opacity;
+}
+
+/* Перетаскивание: соседи расступаются на 150 мс, сама вкладка едет за курсором. */
+.tabstrip.is-sorting .tab {
+  transition: transform 150ms var(--ease), opacity var(--dur) var(--ease),
+    background-color var(--dur) var(--ease);
+}
+
+.tab.is-dragging {
+  transition: none;
+  cursor: grabbing;
+}
+
+.tab.is-settling {
+  cursor: grabbing;
+}
+
+body.tab-dragging {
+  user-select: none;
+  cursor: grabbing;
 }
 
 .tab:hover,
@@ -198,6 +234,12 @@ html:not([data-desktop="true"]) .app {
   z-index: 1;
   background: var(--chrome-panel);
   color: var(--text);
+}
+
+/* Перетаскиваемая вкладка всегда поверх активной и соседей. */
+.tabstrip .tab.is-dragging,
+.tabstrip .tab.is-settling {
+  z-index: 5;
 }
 
 /* Закреплённые вкладки компактные: только метка сайта, крестика нет. */
@@ -234,6 +276,19 @@ html:not([data-desktop="true"]) .app {
 .tab-favicon img.tab-app-icon {
   width: 16px;
   height: 16px;
+}
+
+/* Приватная вкладка отличается точкой у метки: в сессию она не попадёт. */
+.tab.is-private .tab-favicon::after {
+  content: "";
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 6px;
+  height: 6px;
+  border: 1px solid var(--chrome-strip);
+  border-radius: 50%;
+  background: var(--accent);
 }
 
 /* Вместо полосы загрузки страницы — вращающаяся дуга вокруг метки вкладки. */
@@ -276,8 +331,7 @@ html:not([data-desktop="true"]) .app {
   background: transparent;
   color: var(--tab-faint);
   opacity: 0;
-  transition: opacity var(--dur) var(--ease), background var(--dur) var(--ease),
-    color var(--dur) var(--ease);
+  transition: opacity var(--dur) var(--ease), background-color var(--dur) var(--ease);
 }
 
 .tab:hover .tab-close,
@@ -324,8 +378,7 @@ html:not([data-desktop="true"]) .app {
   border-radius: 8px;
   background: transparent;
   color: var(--muted);
-  transition: background var(--dur) var(--ease), color var(--dur) var(--ease),
-    border-color var(--dur) var(--ease);
+  transition: background-color var(--dur) var(--ease);
 }
 
 .tab-add:hover,
@@ -364,7 +417,7 @@ html:not([data-desktop="true"]) .app {
   border: 0;
   background: transparent;
   color: var(--muted);
-  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+  transition: background-color var(--dur) var(--ease);
 }
 
 .window-control:hover,
@@ -388,6 +441,7 @@ html:not([data-desktop="true"]) .app {
 /* ── Адресная строка ──────────────────────────────────────────────── */
 
 .omnibox-slot {
+  position: relative;
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
@@ -405,8 +459,6 @@ html:not([data-desktop="true"]) .app {
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--elevated);
-  transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease),
-    background var(--dur) var(--ease);
 }
 
 .omnibox:hover:not(:focus-within) {
@@ -432,6 +484,12 @@ html:not([data-desktop="true"]) .app {
 
 .omnibox-input::placeholder {
   color: var(--faint);
+}
+
+.omnibox-input::selection,
+.newtab-search-input::selection {
+  background: var(--accent-soft);
+  color: var(--text);
 }
 
 .chrome-actions {
@@ -483,12 +541,6 @@ html:not([data-desktop="true"]) .app {
   justify-content: center;
   overflow: hidden;
   background: var(--bg);
-  animation: page-in 180ms var(--ease);
-}
-
-@keyframes page-in {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
 }
 
 .newtab-inner {
@@ -569,20 +621,29 @@ html:not([data-desktop="true"]) .app {
   color: var(--faint);
 }
 
-.newtab-suggestions {
+.newtab-suggestions,
+.omnibox-suggestions {
   position: absolute;
   top: calc(100% + 6px);
   left: 0;
   right: 0;
-  z-index: 5;
+  z-index: 20;
   padding: 4px;
   border: 1px solid var(--border-strong);
   border-radius: 10px;
   background: var(--surface);
   box-shadow: var(--shadow-lg);
+  animation: ui-in var(--dur) var(--ease);
 }
 
-.newtab-suggestion {
+/* Список адресной строки не шире самого поля и центрируется под ним. */
+.omnibox-suggestions {
+  max-width: 720px;
+  margin-inline: auto;
+}
+
+.newtab-suggestion,
+.omnibox-suggestion {
   width: 100%;
   display: flex;
   align-items: center;
@@ -596,12 +657,15 @@ html:not([data-desktop="true"]) .app {
 }
 
 .newtab-suggestion.is-selected,
-.newtab-suggestion:hover {
+.newtab-suggestion:hover,
+.omnibox-suggestion.is-selected,
+.omnibox-suggestion:hover {
   background: var(--active);
   color: var(--text);
 }
 
-.newtab-suggestion span {
+.newtab-suggestion span,
+.omnibox-suggestion span {
   flex: 1 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -609,7 +673,8 @@ html:not([data-desktop="true"]) .app {
   font-size: 12px;
 }
 
-.newtab-suggestion small {
+.newtab-suggestion small,
+.omnibox-suggestion small {
   color: var(--faint);
   font-size: 10px;
 }
@@ -644,7 +709,7 @@ html:not([data-desktop="true"]) .app {
   border-radius: 10px;
   background: var(--surface);
   color: var(--text);
-  transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease);
+  transition: background-color var(--dur) var(--ease);
 }
 
 .bookmark-tile:hover,
@@ -720,7 +785,7 @@ html:not([data-desktop="true"]) .app {
   background: var(--elevated);
   color: var(--muted);
   opacity: 0;
-  transition: opacity var(--dur) var(--ease), background var(--dur) var(--ease), color var(--dur) var(--ease);
+  transition: opacity var(--dur) var(--ease), background-color var(--dur) var(--ease);
 }
 
 .bookmark-tile:hover .bookmark-tile-more,
@@ -761,6 +826,7 @@ html:not([data-desktop="true"]) .app {
   position: fixed;
   inset: 0;
   z-index: 46;
+  animation: fade-in var(--dur) var(--ease);
 }
 
 .bookmark-menu {
@@ -771,7 +837,7 @@ html:not([data-desktop="true"]) .app {
   border-radius: 10px;
   background: var(--surface);
   box-shadow: var(--shadow-lg);
-  animation: palette-in var(--dur) var(--ease);
+  animation: ui-in var(--dur) var(--ease);
 }
 
 .bookmark-menu-item {
@@ -808,6 +874,7 @@ html:not([data-desktop="true"]) .app {
   justify-content: center;
   padding: 16px;
   background: rgba(10, 12, 14, 0.48);
+  animation: fade-in var(--dur) var(--ease);
 }
 
 .bookmark-dialog {
@@ -819,7 +886,7 @@ html:not([data-desktop="true"]) .app {
   border-radius: var(--radius-lg);
   background: var(--surface);
   box-shadow: var(--shadow-lg);
-  animation: palette-in var(--dur) var(--ease);
+  animation: ui-in var(--dur) var(--ease);
 }
 
 .bookmark-dialog-title {
@@ -889,7 +956,7 @@ html:not([data-desktop="true"]) .app {
   background: var(--elevated);
   color: var(--text);
   font-size: 12px;
-  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease);
+  transition: background-color var(--dur) var(--ease);
 }
 
 .bookmark-dialog-btn.is-primary {
@@ -923,7 +990,7 @@ html:not([data-desktop="true"]) .app {
   background: transparent;
   color: var(--muted);
   font-size: 11px;
-  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+  transition: background-color var(--dur) var(--ease);
 }
 
 .text-btn:hover:not(:disabled) {
@@ -994,7 +1061,6 @@ html:not([data-desktop="true"]) .app {
   background: var(--bg);
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
-  animation: page-in 180ms var(--ease);
 }
 
 .internal-inner {
@@ -1154,7 +1220,7 @@ html:not([data-desktop="true"]) .app {
   background: transparent;
   color: var(--muted);
   font-size: 11px;
-  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+  transition: background-color var(--dur) var(--ease);
 }
 
 .segmented button:hover:not(.is-on) {
@@ -1174,8 +1240,7 @@ html:not([data-desktop="true"]) .app {
   background: var(--surface);
   color: var(--muted);
   font-size: 11px;
-  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease),
-    color var(--dur) var(--ease);
+  transition: background-color var(--dur) var(--ease);
 }
 
 .secondary-btn:hover {
@@ -1380,7 +1445,23 @@ html:not([data-desktop="true"]) .app {
   font-weight: 500;
 }
 
-.download-status.is-failed {
+.download-mark.is-failed,
+.download-mark.is-cancelled,
+.entry-mark.is-failed,
+.entry-mark.is-cancelled {
+  background: color-mix(in srgb, var(--muted) 18%, transparent);
+  color: var(--muted);
+}
+
+.download-mark.is-paused,
+.entry-mark.is-paused {
+  background: color-mix(in srgb, var(--muted) 14%, transparent);
+  color: var(--muted);
+}
+
+.download-status.is-failed,
+.download-status.is-paused,
+.download-status.is-cancelled {
   color: var(--muted);
 }
 
@@ -1401,7 +1482,7 @@ html:not([data-desktop="true"]) .app {
   font-size: 11px;
   line-height: 1;
   cursor: pointer;
-  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease);
+  transition: background-color var(--dur) var(--ease);
 }
 
 .download-open:hover {
@@ -1420,8 +1501,7 @@ html:not([data-desktop="true"]) .app {
   background: var(--elevated);
   color: var(--muted);
   cursor: pointer;
-  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease),
-    color var(--dur) var(--ease);
+  transition: background-color var(--dur) var(--ease);
 }
 
 .download-show:hover {
@@ -1432,6 +1512,485 @@ html:not([data-desktop="true"]) .app {
 
 .download-open:focus-visible,
 .download-show:focus-visible {
+  outline: 2px solid var(--accent-soft);
+  outline-offset: 1px;
+}
+
+.download-show.is-danger:hover {
+  border-color: #d9534f;
+  color: #e06c62;
+}
+
+.download-progress-bar.is-paused {
+  background: var(--muted);
+  opacity: 0.45;
+}
+
+.download-progress-bar.is-cancelled {
+  width: 100%;
+  background: var(--muted);
+  opacity: 0.25;
+}
+
+.history-favicon {
+  width: 14px;
+  height: 14px;
+  object-fit: contain;
+  border-radius: 2px;
+}
+
+/* ── Страницы в стиле chrome://history и chrome://downloads ───────── */
+
+.chrome-page {
+  --chrome-content-w: 800px;
+  display: block;
+  background: var(--bg);
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+
+.chrome-page-content {
+  width: min(var(--chrome-content-w), calc(100vw - 48px));
+  min-width: 0;
+  margin: 0 auto;
+  padding: 24px 0 64px;
+}
+
+.chrome-page-search {
+  width: min(560px, 100%);
+  margin: 0 auto 24px;
+}
+
+.chrome-page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.chrome-page-header h1 {
+  margin: 0;
+  color: var(--text);
+  font-size: 20px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+.chrome-page-action {
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 500;
+  transition: background-color var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.chrome-page-action:hover,
+.chrome-page-action:focus-visible {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.chrome-page-action:focus-visible,
+.chrome-history-row:focus-visible,
+.chrome-download-card:focus-within,
+.chrome-search-field:focus-within {
+  outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.chrome-search-field {
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 16px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: var(--surface);
+  color: var(--faint);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+:root[data-theme="light"] .chrome-search-field {
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.06);
+}
+
+.chrome-search-field:hover:not(:focus-within) {
+  border-color: var(--border-strong);
+}
+
+.chrome-search-field input {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text);
+  font-size: 14px;
+  user-select: text;
+}
+
+.chrome-search-field input::placeholder {
+  color: var(--faint);
+}
+
+.chrome-list-meta {
+  min-height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 6px;
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.chrome-card {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+.chrome-list-card {
+  display: flex;
+  flex-direction: column;
+}
+
+.chrome-virtual-spacer {
+  flex: 0 0 auto;
+}
+
+.chrome-empty-state {
+  min-height: 300px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 48px 24px;
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  color: var(--faint);
+  text-align: center;
+}
+
+.chrome-empty-state strong {
+  margin-top: 4px;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.chrome-empty-state span {
+  max-width: 360px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.chrome-history-day,
+.chrome-download-day {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 4px;
+  border-top: 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.chrome-history-day:first-child,
+.chrome-download-day:first-child {
+  border-top: 0;
+}
+
+.chrome-history-row {
+  min-height: 60px;
+  width: 100%;
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 0 16px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+
+.chrome-history-row:hover,
+.chrome-history-row:focus-visible {
+  background: var(--hover);
+}
+
+.chrome-history-time {
+  color: var(--faint);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.chrome-history-favicon {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--elevated);
+  color: var(--muted);
+}
+
+.chrome-history-favicon img {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+}
+
+.chrome-history-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.chrome-history-main strong,
+.chrome-history-main small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chrome-history-main strong {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.chrome-history-main small {
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.chrome-download-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.chrome-download-day {
+  padding-inline: 4px;
+}
+
+.chrome-download-card {
+  position: relative;
+  min-height: 112px;
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) 28px;
+  gap: 14px;
+  align-items: flex-start;
+  margin-bottom: 6px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+.chrome-download-card:hover {
+  border-color: var(--border-strong);
+  background: color-mix(in srgb, var(--surface) 86%, var(--elevated));
+}
+
+.chrome-download-icon {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.chrome-download-icon.is-failed,
+.chrome-download-icon.is-cancelled {
+  background: color-mix(in srgb, var(--muted) 16%, transparent);
+  color: var(--muted);
+}
+
+.chrome-download-icon.is-paused {
+  background: color-mix(in srgb, var(--muted) 12%, transparent);
+  color: var(--muted);
+}
+
+.chrome-download-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.chrome-download-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+}
+
+.chrome-download-title-row strong {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chrome-download-title-row time {
+  flex: 0 0 auto;
+  color: var(--faint);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.chrome-download-source {
+  overflow: hidden;
+  color: var(--faint);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chrome-download-remove {
+  opacity: 0.72;
+}
+
+.chrome-download-card:hover .chrome-download-remove,
+.chrome-download-remove:focus-visible {
+  opacity: 1;
+}
+
+.chrome-download-card .download-progress-track {
+  max-width: 420px;
+  margin-top: 5px;
+}
+
+.chrome-download-card .download-actions {
+  margin-top: 7px;
+}
+
+.chrome-download-card .download-path {
+  max-width: 100%;
+  margin-top: 1px;
+}
+
+@media (max-width: 860px) {
+  .chrome-page-content {
+    width: auto;
+    padding: 18px 16px 48px;
+  }
+
+  .chrome-page-header {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .chrome-history-row {
+    grid-template-columns: 32px minmax(0, 1fr);
+  }
+
+  .chrome-history-time {
+    display: none;
+  }
+
+  .chrome-download-title-row {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 2px;
+  }
+}
+
+/* ── Подтверждение удаления ──────────────────────────────────────── */
+
+.confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.32);
+  animation: fade-in var(--dur) var(--ease);
+}
+
+.confirm-dialog {
+  width: min(340px, calc(100vw - 40px));
+  padding: 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+  animation: ui-in var(--dur) var(--ease);
+}
+
+.confirm-title {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.confirm-message {
+  margin: 0 0 14px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.confirm-btn {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--elevated);
+  color: var(--text);
+  font-size: 12px;
+  transition: background-color var(--dur) var(--ease);
+}
+
+.confirm-btn:hover {
+  background: var(--hover);
+}
+
+.confirm-btn.is-danger {
+  border-color: #d9534f;
+  background: color-mix(in srgb, #d9534f 18%, var(--elevated));
+  color: #e58a82;
+}
+
+.confirm-btn.is-danger:hover {
+  background: color-mix(in srgb, #d9534f 30%, var(--elevated));
+}
+
+.confirm-btn:focus-visible {
   outline: 2px solid var(--accent-soft);
   outline-offset: 1px;
 }
@@ -1500,6 +2059,7 @@ html:not([data-desktop="true"]) .app {
   position: absolute;
   inset: 0;
   z-index: 45;
+  animation: fade-in var(--dur) var(--ease);
 }
 
 .browser-menu {
@@ -1512,6 +2072,7 @@ html:not([data-desktop="true"]) .app {
   border-radius: 10px;
   background: var(--surface);
   box-shadow: var(--shadow-lg);
+  animation: ui-in var(--dur) var(--ease);
 }
 
 .tab-menu {
@@ -1572,6 +2133,7 @@ html:not([data-desktop="true"]) .app {
   justify-content: center;
   padding-top: 14vh;
   background: rgba(10, 12, 14, 0.48);
+  animation: fade-in var(--dur) var(--ease);
 }
 
 .palette {
@@ -1581,18 +2143,24 @@ html:not([data-desktop="true"]) .app {
   border-radius: var(--radius-lg);
   background: var(--surface);
   box-shadow: var(--shadow-lg);
-  animation: palette-in var(--dur) var(--ease);
+  animation: ui-in var(--dur) var(--ease);
 }
 
-@keyframes palette-in {
+/* Общее появление меню и подсказок: fade + сдвиг на 4px. */
+@keyframes ui-in {
   from {
     opacity: 0;
-    transform: translateY(-6px) scale(0.985);
+    transform: translateY(-4px);
   }
   to {
     opacity: 1;
     transform: none;
   }
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 .palette-input-row {
@@ -1675,6 +2243,95 @@ html:not([data-desktop="true"]) .app {
 .downloads-all:focus-visible,
 .secondary-btn:focus-visible,
 .segmented button:focus-visible {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* Уведомление об обновлении: появляется после тихой загрузки. */
+.update-notice {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 130;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(420px, calc(100vw - 32px));
+  padding: 11px 10px 11px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--elevated);
+  box-shadow: var(--shadow-lg);
+  animation: update-notice-in 160ms var(--ease);
+}
+
+@keyframes update-notice-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.update-notice-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.update-notice-text strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.update-notice-text span {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.update-notice-action {
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--dur) var(--ease);
+}
+
+.update-notice-action:hover,
+.update-notice-action:focus-visible {
+  background: var(--active);
+}
+
+.update-notice-close {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
+  transition: background-color var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.update-notice-close:hover,
+.update-notice-close:focus-visible {
   background: var(--hover);
   color: var(--text);
 }

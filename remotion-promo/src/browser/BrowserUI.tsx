@@ -239,7 +239,7 @@ export const NewTabPage: React.FC<{
           transform: `translateY(${(1 - brandTextProgress) * 8}px)`,
         }}
       >
-        LUPIN
+        ALTRO
       </div>
 
       <div

@@ -1,5 +1,10 @@
-use crate::{error::AppResult, models::BrowserSnapshot, state::AppState};
-use std::{ffi::OsStr, path::Path, process::Command};
+use crate::{
+    error::{AppError, AppResult},
+    models::{BrowserSnapshot, Suggestion},
+    state::AppState,
+    webview_tweaks::{self, DownloadAction},
+};
+use std::{ffi::OsStr, path::Path, process::Command, sync::mpsc, time::Duration};
 #[cfg(target_os = "windows")]
 use std::{ffi::OsString, os::windows::process::CommandExt};
 use tauri::{AppHandle, State};
@@ -20,10 +25,7 @@ fn open_download(path: &Path, mode: OpenMode) -> AppResult<()> {
             }
             OpenMode::Folder => {
                 Command::new("explorer.exe")
-                    .raw_arg(OsString::from(format!(
-                        "/select,\"{}\"",
-                        path.display()
-                    )))
+                    .raw_arg(OsString::from(format!("/select,\"{}\"", path.display())))
                     .spawn()?;
             }
         }
@@ -48,7 +50,9 @@ fn open_download(path: &Path, mode: OpenMode) -> AppResult<()> {
                 Command::new("xdg-open").arg(path).spawn()?;
             }
             OpenMode::Folder => {
-                Command::new("xdg-open").arg(path.parent().unwrap_or(path)).spawn()?;
+                Command::new("xdg-open")
+                    .arg(path.parent().unwrap_or(path))
+                    .spawn()?;
             }
         }
     }
@@ -127,7 +131,7 @@ fn confirm_risky_download(path: &Path) -> bool {
         "Файл «{}» может запустить код на компьютере.\n\nОткрыть всё равно?",
         path.display()
     ));
-    let caption = wide("Lupin — предупреждение");
+    let caption = wide("Altro Browser — предупреждение");
     let answer = unsafe {
         MessageBoxW(
             None,
@@ -144,6 +148,60 @@ fn confirm_risky_download(_path: &Path) -> bool {
     true
 }
 
+/// Удаление только через системную корзину: файл можно восстановить.
+#[cfg(windows)]
+fn move_to_recycle_bin(path: &Path) -> AppResult<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::{
+        core::PCWSTR,
+        Win32::UI::Shell::{
+            SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT,
+            FO_DELETE, SHFILEOPSTRUCTW,
+        },
+    };
+
+    // pFrom — список путей с двойным NUL в конце.
+    let mut from: Vec<u16> = path.as_os_str().encode_wide().collect();
+    from.extend_from_slice(&[0, 0]);
+
+    let flags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT;
+    let mut operation = SHFILEOPSTRUCTW {
+        wFunc: FO_DELETE,
+        pFrom: PCWSTR(from.as_ptr()),
+        fFlags: flags.0 as u16,
+        ..Default::default()
+    };
+    let result = unsafe { SHFileOperationW(&mut operation) };
+    if result != 0 || operation.fAnyOperationsAborted.as_bool() {
+        return Err(AppError::new("Не удалось переместить файл в корзину"));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn move_to_recycle_bin(path: &Path) -> AppResult<()> {
+    // На остальных платформах системной корзины под рукой нет — удаляем файл.
+    std::fs::remove_file(path)?;
+    Ok(())
+}
+
+/// Pause/Resume/Cancel должны выполняться на UI-потоке WebView2.
+fn run_download_action(app: &AppHandle, path: &str, action: DownloadAction) -> bool {
+    let (sender, receiver) = mpsc::channel();
+    let path = path.to_string();
+    if app
+        .run_on_main_thread(move || {
+            let _ = sender.send(webview_tweaks::control_download(&path, action));
+        })
+        .is_err()
+    {
+        return false;
+    }
+    receiver
+        .recv_timeout(Duration::from_millis(2000))
+        .unwrap_or(false)
+}
+
 /// Команды — тонкий слой: валидация + вызов сервиса, без бизнес-логики.
 #[tauri::command]
 pub async fn snapshot(state: State<'_, AppState>) -> AppResult<BrowserSnapshot> {
@@ -151,8 +209,48 @@ pub async fn snapshot(state: State<'_, AppState>) -> AppResult<BrowserSnapshot> 
 }
 
 #[tauri::command]
-pub async fn tab_new(state: State<'_, AppState>, app: AppHandle) -> AppResult<BrowserSnapshot> {
-    state.create_tab()?;
+pub async fn page_zoom(state: State<'_, AppState>, id: String, direction: i8) -> AppResult<()> {
+    state.page_zoom(&id, direction)
+}
+
+#[tauri::command]
+pub fn update_target() -> String {
+    let channel = if option_env!("VITE_ALTRO_INSTALLER") == Some("msi") { "wizard" } else { "nsis" };
+    format!("windows-{}-{channel}", std::env::consts::ARCH)
+}
+
+#[tauri::command]
+pub async fn prepare_update(state: State<'_, AppState>) -> AppResult<()> {
+    state.save_store()
+}
+
+#[tauri::command]
+pub fn update_diagnostic(stage: String, code: String, version: String) {
+    // Narrow vocabulary from the trusted chrome. Never log raw plugin exceptions.
+    if matches!(stage.as_str(), "check" | "download" | "install" | "restart") &&
+        code.len() <= 36 && code.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-') &&
+        version.len() <= 32 && version.bytes().all(|c| c.is_ascii_digit() || c == b'.') {
+        crate::diagnostics::event("update", serde_json::json!({"operation":stage,"code":code,"version":version}));
+    }
+}
+
+/// До шести подсказок по истории и закладкам. Сортировка — в Rust.
+#[tauri::command]
+pub async fn suggest(state: State<'_, AppState>, query: String) -> AppResult<Vec<Suggestion>> {
+    state.suggest(&query, 6)
+}
+
+#[tauri::command]
+pub async fn tab_new(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    private: Option<bool>,
+) -> AppResult<BrowserSnapshot> {
+    if private.unwrap_or(false) {
+        state.create_private_tab()?;
+    } else {
+        state.create_tab()?;
+    }
     let snapshot = state.snapshot()?;
     state.schedule_emit(app);
     Ok(snapshot)
@@ -231,6 +329,20 @@ pub async fn tab_select(
     id: String,
 ) -> AppResult<BrowserSnapshot> {
     state.select_tab_loaded(app.clone(), &id)?;
+    let snapshot = state.snapshot()?;
+    state.schedule_emit(app);
+    Ok(snapshot)
+}
+
+/// Меняет только порядок вкладок. WebView не пересоздаётся и не перезагружается.
+#[tauri::command]
+pub async fn tab_move(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    id: String,
+    to_index: usize,
+) -> AppResult<BrowserSnapshot> {
+    state.move_tab(&id, to_index)?;
     let snapshot = state.snapshot()?;
     state.schedule_emit(app);
     Ok(snapshot)
@@ -363,6 +475,21 @@ pub async fn downloads_clear(
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> AppResult<BrowserSnapshot> {
+    // Убирая список, останавливаем живые операции: иначе они продолжат
+    // качаться без записи и без единой кнопки управления.
+    let snapshot = state.snapshot()?;
+    for item in &snapshot.downloads {
+        let controllable = matches!(item.state.as_str(), "active" | "paused")
+            || (item.state == "failed" && item.can_resume);
+        if !controllable {
+            continue;
+        }
+        if let Some(path) = item.path.as_deref() {
+            if run_download_action(&app, path, DownloadAction::Cancel) {
+                webview_tweaks::forget_download_operation(path);
+            }
+        }
+    }
     state.clear_downloads()?;
     let snapshot = state.snapshot()?;
     state.schedule_emit(app);
@@ -375,7 +502,80 @@ pub async fn downloads_remove(
     app: AppHandle,
     id: String,
 ) -> AppResult<BrowserSnapshot> {
+    // Активную загрузку нельзя просто «спрятать»: сначала отменяем операцию.
+    if let Ok(path) = state.active_download_path(&id) {
+        if run_download_action(&app, &path, DownloadAction::Cancel) {
+            webview_tweaks::forget_download_operation(&path);
+        }
+    }
     state.remove_download(&id)?;
+    let snapshot = state.snapshot()?;
+    state.schedule_emit(app);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub async fn download_pause(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    id: String,
+) -> AppResult<BrowserSnapshot> {
+    let path = state.active_download_path(&id)?;
+    // Фиксируем паузу до COM-вызова: StateChanged должен увидеть наше состояние.
+    state.set_download_paused(&id, true)?;
+    if !run_download_action(&app, &path, DownloadAction::Pause) {
+        state.set_download_paused(&id, false)?;
+        return Err(AppError::new("Не удалось поставить загрузку на паузу"));
+    }
+    let snapshot = state.snapshot()?;
+    state.schedule_emit(app);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub async fn download_resume(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    id: String,
+) -> AppResult<BrowserSnapshot> {
+    let path = state.active_download_path(&id)?;
+    state.set_download_paused(&id, false)?;
+    if !run_download_action(&app, &path, DownloadAction::Resume) {
+        state.mark_download_resume_failed(&id)?;
+        return Err(AppError::new("Не удалось продолжить загрузку"));
+    }
+    let snapshot = state.snapshot()?;
+    state.schedule_emit(app);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub async fn download_cancel(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    id: String,
+) -> AppResult<BrowserSnapshot> {
+    let path = state.active_download_path(&id)?;
+    state.mark_download_cancelled(&id)?;
+    if run_download_action(&app, &path, DownloadAction::Cancel) {
+        // Отменённую операцию уже не возобновить — handle больше не нужен.
+        webview_tweaks::forget_download_operation(&path);
+    }
+    let snapshot = state.snapshot()?;
+    state.schedule_emit(app);
+    Ok(snapshot)
+}
+
+/// Удаляет файл завершённой загрузки в корзину. Путь берётся из store по id.
+#[tauri::command]
+pub async fn download_delete(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    id: String,
+) -> AppResult<BrowserSnapshot> {
+    let path = state.completed_download_path(&id)?;
+    move_to_recycle_bin(&path)?;
+    state.mark_download_deleted(&id)?;
     let snapshot = state.snapshot()?;
     state.schedule_emit(app);
     Ok(snapshot)
