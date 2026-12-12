@@ -101,7 +101,7 @@ Workflow `.github/workflows/release.yml` собирает черновик ре�
 3. Адрес обновлений в `src-tauri/tauri.conf.json` указывает на текущий репозиторий:
 
    ```text
-    https://github.com/Steiger-dot/Lupin-Browser/releases/latest/download/latest.json
+   https://github.com/epndvv/Altro-Browser/releases/latest/download/latest.json
    ```
 
    Если репозиторий будет переименован, обновите этот URL. Уже установленные версии продолжают обращаться к адресу, встроенному при их сборке.
