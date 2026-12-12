@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128">
+  <title>Altro — один сгиб</title>
+  <rect x="1" y="1" width="126" height="126" rx="28" fill="#17202c"/>
+  <path fill="#eff5ff" d="M16 98 57 27 Q59 23 64 23 H75 L49 69 Q63 66 86 66 L89 77 Q60 77 41 85 L34 98 Z"/>
+  <path fill="#839fff" d="M57 27 Q59 23 64 23 H75 L112 98 H90 L62 39 Q60 32 57 27 Z"/>
+</svg>

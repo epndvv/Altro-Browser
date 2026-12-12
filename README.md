@@ -1,3 +1,5 @@
+<img src="app-icon-128.png" width="72" height="72" alt="Логотип Altro — Один сгиб">
+
 # Altro Browser
 
 Минималистичный браузер на **Tauri 2 + Rust** с интерфейсом на Preact + TypeScript.
@@ -131,7 +133,8 @@ src-tauri/                   Rust-бэкенд
   src/models.rs              TabMeta, BrowserSnapshot, HistoryEntry, Bookmark, DownloadEntry
   capabilities/default.json  права хром-WebView (main + chrome)
 .github/workflows/release.yml сборка и публикация релиза
-  logo.png                     исходник иконки и PNG-источник для `tauri icon`
+  logo.svg                     основной логотип «Один сгиб», векторный оригинал
+  logo.png                     PNG для публикаций
   app-icon.png                 PNG-версия иконки 1024×1024
 ```
 
@@ -143,4 +146,4 @@ src-tauri/                   Rust-бэкенд
 - Фавикон вкладки приходит из WebView2 через `FaviconChanged`/`GetFavicon` и кэшируется по домену; пока иконки нет, показывается первая буква хоста или логотип Altro.
 - Сон вкладок — best effort. `TrySuspend` может сам отказать (например, страница удерживает аудио или соединение) — это не ошибка.
 - Возврат к спящей вкладке не перезагружает страницу: `apply_visibility` только показывает WebView и вызывает `Resume`.
-- Иконки `src-tauri/icons/` пересобираются командой `npx tauri icon logo.png`.
+- Системные иконки пересобираются из `logo.svg`: `npx tauri icon logo.svg`. Для отдельного `256x256.png`, указанного в конфигурации Windows, выполните `npx tauri icon logo.svg -p 256 -o src-tauri/icons`.
