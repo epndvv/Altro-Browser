@@ -52,7 +52,13 @@ try {
             Write-Host 'Passed: /UPDATE wizard launched the installed 2.0.0 payload.'
         } finally { if (!$p.HasExited) {$p.Kill(); $p.WaitForExit()} }
     } else { Tool "$temp\2.0.0.exe" @('install',$folder,"$temp\upgrade.log") }
+    # Simulate a previous build with identical file version but different bytes.
+    $installed = "$folder\Altro Wizard QA.exe"
+    $expected = (Get-FileHash $installed).Hash
+    Tool $csc @('/nologo','/platform:x64',"/out:$temp\Earlier.exe","$temp\Payload.cs")
+    Copy-Item "$temp\Earlier.exe" $installed -Force
     Tool "$temp\2.0.0.exe" @('change',$folder,"$temp\maintenance.log")
+    if ((Get-FileHash $installed).Hash -ne $expected) { throw 'Equal-version repair did not refresh the executable.' }
     Tool "$temp\2.0.0.exe" @('remove',$folder,"$temp\remove.log")
     Write-Host "Passed: per-user install, cancelled upgrade, upgrade, maintenance, removal. Logs: $temp"
 } finally {

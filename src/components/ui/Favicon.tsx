@@ -15,13 +15,18 @@ function measureTone(image: HTMLImageElement) {
   sample.clearRect(0, 0, 16, 16);
   sample.drawImage(image, 0, 0, 16, 16);
   const { data } = sample.getImageData(0, 0, 16, 16);
-  let weight = 0, lightness = 0;
+  let weight = 0, lightness = 0, colored = 0;
   for (let i = 0; i < data.length; i += 4) {
     const alpha = data[i + 3];
+    const r = data[i], g = data[i + 1], b = data[i + 2];
+    if (Math.max(r, g, b) - Math.min(r, g, b) > 24) colored += alpha;
     weight += alpha;
-    lightness += alpha * (0.213 * data[i] + 0.715 * data[i + 1] + 0.072 * data[i + 2]);
+    lightness += alpha * (0.213 * r + 0.715 * g + 0.072 * b);
   }
   sample.clearRect(0, 0, 16, 16);
+  // Saturated reds and blues can be dark by luminance alone. Preserve
+  // the entire logo (including white details) when it contains color.
+  if (!weight || colored >= weight * 0.02) return "neutral";
   const level = lightness / weight;
   return level < 105 ? "dark" : level > 155 ? "light" : "neutral";
 }

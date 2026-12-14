@@ -160,6 +160,20 @@ try {
     await until(() => run(`!!document.querySelector('.tab.is-active .site-favicon[data-tone="dark"]')`));
     assert.ok(await idle());
     const icon = await run(`document.querySelector('.tab.is-active img').src`);
+    // A red logo with a white play button has low average luminance.
+    // It must bypass the contrast filter even on a dark background.
+    await run(`(()=>{
+      const canvas=document.createElement('canvas');
+      canvas.width=canvas.height=16;
+      const ctx=canvas.getContext('2d');
+      ctx.fillStyle='#ff0033'; ctx.fillRect(0,2,16,12);
+      ctx.fillStyle='white'; ctx.beginPath(); ctx.moveTo(6,5);
+      ctx.lineTo(11,8); ctx.lineTo(6,11); ctx.fill();
+      document.querySelector('.tab.is-active img').src=canvas.toDataURL();
+    })()`);
+    await until(() => run(`document.querySelector('.tab.is-active img')?.dataset.tone==='neutral'`));
+    await run(`document.querySelector('.tab.is-active img').src=${JSON.stringify(icon)}`);
+    await until(() => run(`document.querySelector('.tab.is-active img')?.dataset.tone==='dark'`));
     await submitAddress(base + '/slow-page');
     await until(pending);
     await until(async () => await slow() === 'loading');

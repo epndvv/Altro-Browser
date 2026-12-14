@@ -205,7 +205,8 @@ namespace Altro.Setup {
                     foreach (string f in new[] { "Menu", "Desktop", "Startup", "Associations" })
                         if (!selected.Contains(f) && previous.Has(f)) missing.Add(f);
                     var repair = selected.FindAll(previous.Has);
-                    if (repair.Count > 0) args += " REINSTALL=" + String.Join(",", repair) + " REINSTALLMODE=vomus";
+                    // Refresh equal-version files too when repairing a corrected build.
+                    if (repair.Count > 0) args += " REINSTALL=" + String.Join(",", repair) + " REINSTALLMODE=vemus";
                     if (missing.Count > 0) args += " REMOVE=" + String.Join(",", missing);
                 }
                 return CancelRequested ? 1602 : MsiInstallProduct(msi, args);

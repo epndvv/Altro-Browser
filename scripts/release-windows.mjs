@@ -8,7 +8,10 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const readJson = file => JSON.parse(readFileSync(join(root, file), 'utf8'));
 const config = readJson('src-tauri/tauri.conf.json');
 const { version, productName } = config;
-const tag = `v${version}`;
+const baseTag = `v${version}`;
+const tag = process.env.ALTRO_RELEASE_TAG || (process.env.GITHUB_REF_TYPE === 'tag' && process.env.GITHUB_REF_NAME) || baseTag;
+if (tag !== baseTag && !(tag.startsWith(baseTag) && /^-r[1-9]\d*$/.test(tag.slice(baseTag.length))))
+  throw Error('Expected the version tag or a numbered rebuild of that version.');
 const target = 'x86_64-pc-windows-msvc';
 const bundles = join(root, 'src-tauri', 'target', target, 'release', 'bundle');
 const releases = join(root, 'src-tauri', 'target', 'updates');
@@ -43,7 +46,7 @@ function run(command, args, extra = {}, signing = false) {
 function verify(directory) {
   run('cargo', ['test', '--locked', '--manifest-path', 'src-tauri/Cargo.toml',
     '--test', 'signed_updates', '--', '--ignored', '--nocapture'],
-    { ALTRO_UPDATE_DIR: directory, ALTRO_VERIFY_LIVE: mode === 'verify-live' ? '1' : '0' });
+    { ALTRO_UPDATE_DIR: directory, ALTRO_RELEASE_TAG: tag, ALTRO_VERIFY_LIVE: mode === 'verify-live' ? '1' : '0' });
 }
 
 function sign() {

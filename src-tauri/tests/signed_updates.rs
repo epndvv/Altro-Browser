@@ -10,9 +10,10 @@ use tauri_plugin_updater::{Error, UpdaterExt};
 fn signed_windows_updates() {
     let config: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
     let version = env!("CARGO_PKG_VERSION");
+    let tag = env::var("ALTRO_RELEASE_TAG").unwrap_or_else(|_| format!("v{version}"));
     let dir = env::var_os("ALTRO_UPDATE_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(format!("target/updates/v{version}")));
+        .unwrap_or_else(|| PathBuf::from(format!("target/updates/{tag}")));
     let feed: Value = serde_json::from_slice(&fs::read(dir.join("latest.json")).unwrap()).unwrap();
     assert_eq!(config["version"], version);
     assert_eq!(feed["version"], version);
@@ -50,7 +51,7 @@ fn signed_windows_updates() {
         let update = client.restore_update(feed.clone()).unwrap().unwrap();
         assert_eq!(
             update.download_url.as_str(),
-            format!("{base}/download/v{version}/{file}")
+            format!("{base}/download/{tag}/{file}")
         );
         assert_eq!(
             update.signature,
