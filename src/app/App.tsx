@@ -17,6 +17,7 @@ import {
   WindowControls,
 } from "../components/WindowControls/WindowControls";
 import { Icon } from "../components/ui/Icon";
+import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { HOTKEY_EVENT, ipc, isDesktop, onSnapshot } from "../ipc/bridge";
 import {
   activeBookmarked,
@@ -26,12 +27,15 @@ import {
   applySnapshot,
   applyTheme,
   closeTab,
+  confirmHistoryClear,
+  historyClearOpen,
   activeDownloadCount,
   downloadsOpen,
   menuOpen,
   navBack,
   navForward,
   navReload,
+  navStop,
   openInNewTab,
   paletteOpen,
   reopenClosedTab,
@@ -72,6 +76,10 @@ type ShortcutAction =
 
 /** Одно место для хоткеев: клавиатура хрома и события из вкладок. */
 function runShortcut(action: ShortcutAction, fromPage = false): void {
+  if (historyClearOpen.value) {
+    if (action === "escape") historyClearOpen.value = false;
+    return;
+  }
   if (/^tab-[1-9]$/.test(action) || action === "next-tab" || action === "previous-tab") {
     void switchTab(action);
     return;
@@ -129,6 +137,10 @@ function runShortcut(action: ShortcutAction, fromPage = false): void {
       void navForward();
       break;
     case "escape":
+      if (!paletteOpen.value && !menuOpen.value && !tabMenu.value &&
+          !downloadsOpen.value && !suggestOpen.value && activeTab.value?.loading) {
+        void navStop();
+      }
       paletteOpen.value = false;
       menuOpen.value = false;
       tabMenu.value = null;
@@ -201,7 +213,7 @@ export function App() {
       else if (event.altKey && event.key === "ArrowRight") action = "forward";
       else if ((code === "Slash" || key === "/") && !isTyping(event.target))
         action = "omnibox";
-      else if (event.key === "Escape") {
+      else if (event.key === "Escape" && !event.defaultPrevented) {
         runShortcut("escape");
         return;
       }
@@ -233,6 +245,7 @@ export function App() {
   }, []);
 
   const overlayOpen =
+    historyClearOpen.value ||
     paletteOpen.value ||
     menuOpen.value ||
     tabMenu.value !== null ||
@@ -348,6 +361,15 @@ export function App() {
       <TabContextMenu />
       <DownloadsBubble />
       <UpdateNotice />
+      {historyClearOpen.value && (
+        <ConfirmDialog
+          title="Очистить всю историю?"
+          message="Все записи о посещённых страницах будут удалены. Закладки и открытые вкладки сохранятся."
+          confirmLabel="Очистить"
+          onCancel={() => (historyClearOpen.value = false)}
+          onConfirm={() => void confirmHistoryClear()}
+        />
+      )}
     </div>
   );
 }

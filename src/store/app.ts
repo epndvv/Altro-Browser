@@ -38,6 +38,7 @@ export const activeBookmarked = computed(() => {
 export const paletteOpen = signal(false);
 export const menuOpen = signal(false);
 export const downloadsOpen = signal(false);
+export const historyClearOpen = signal(false);
 /** Подсказки адресной строки — хром нужно поднять над WebView страницы. */
 export const suggestOpen = signal(false);
 export const theme = signal<Theme>(readTheme());
@@ -250,7 +251,8 @@ export async function navigate(input: string): Promise<void> {
   if (creatingBlank.value) await tabQueue;
   const id = activeTabId.value;
   if (!id) return;
-  applySnapshot(await ipc.navTo(id, input));
+  // Two quick submissions on a new tab must share one native WebView.
+  return enqueueTab(async () => applySnapshot(await ipc.navTo(id, input)));
 }
 
 export async function navBack(): Promise<void> {
@@ -273,8 +275,22 @@ export async function navReload(id?: string): Promise<void> {
   applySnapshot(await ipc.navReload(target));
 }
 
-export async function clearHistory(): Promise<void> {
+export async function navStop(id = activeTabId.value): Promise<void> {
+  if (!id || !tabs.value.some(tab => tab.id === id && tab.loading)) return;
+  applySnapshot(await ipc.navStop(id));
+}
+
+export async function removeHistoryEntry(id: string): Promise<void> {
+  applySnapshot(await ipc.historyRemove(id));
+}
+
+export function clearHistory(): void {
+  if (history.value.length) historyClearOpen.value = true;
+}
+
+export async function confirmHistoryClear(): Promise<void> {
   applySnapshot(await ipc.historyClear());
+  historyClearOpen.value = false;
 }
 
 export async function clearDownloads(): Promise<void> {

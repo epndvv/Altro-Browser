@@ -14,6 +14,7 @@ const hotkeys = [
   ["Ctrl+H", "История"],
   ["Ctrl+J", "Загрузки"],
   ["Ctrl+R", "Обновить"],
+  ["Esc", "Остановить загрузку страницы"],
   ["Alt+← / →", "Назад / вперёд"],
 ];
 
@@ -57,9 +58,9 @@ export function SettingsPage() {
           <div class="settings-row">
             <span>
               <strong>История посещений</strong>
-              <small>{history.value.length} записей, хранятся локально</small>
+              <small>Записей на устройстве — {history.value.length}</small>
             </span>
-            <button class="secondary-btn" type="button" onClick={() => void clearHistory()}>
+            <button class="secondary-btn" type="button" disabled={!history.value.length} onClick={clearHistory}>
               Очистить
             </button>
           </div>

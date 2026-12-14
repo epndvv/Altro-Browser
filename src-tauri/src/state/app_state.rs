@@ -23,7 +23,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::{
-    webview::{DownloadEvent, PageLoadEvent, WebviewBuilder},
+    webview::{DownloadEvent, WebviewBuilder},
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, Webview, WebviewUrl, Window,
     WindowEvent, Wry,
 };
@@ -86,6 +86,8 @@ impl Pending {
 struct BrowserTab {
     meta: TabMeta,
     webview: Option<Webview>,
+    // Only the last WebView2 navigation may dismiss the loading indicator.
+    navigation_id: Option<u64>,
     /// Когда вкладка стала неактивной. `None` — она на виду.
     hidden_since: Option<Instant>,
     /// Наша отметка: последний `TrySuspend` завершился успешно.
@@ -101,6 +103,7 @@ impl BrowserTab {
         Self {
             meta,
             webview: None,
+            navigation_id: None,
             hidden_since: None,
             suspended: false,
             form_probe_pending: false,
@@ -1168,6 +1171,7 @@ impl AppState {
                         private: tab.meta.private,
                         ..TabMeta::new_tab(id.to_string())
                     };
+                    tab.navigation_id = None;
                     tab.suspended = false;
                     tab.hidden_since = None;
                     tab.form_probe_pending = false;
@@ -1185,9 +1189,12 @@ impl AppState {
                 if let Some(reason) = navigation_block_reason(&url) {
                     return self.host_error(id, &url, reason.rule, "Политика Altro запрещает переход по этому адресу.");
                 }
-                self.mark_loading(id, true, url.as_ref())?;
                 let existing = lock(&self.0.data)?.tabs.iter().find(|t| t.meta.id == id).and_then(|t| t.webview.clone());
                 let result = if let Some(webview) = existing {
+                    // Same-document fragment changes do not always raise a
+                    // NavigationCompleted event. Let the engine report starts.
+                    #[cfg(not(windows))]
+                    self.mark_loading(id, true, url.as_ref())?;
                     webview.navigate(url.clone()).map_err(AppError::from)
                 } else {
                     self.ensure_webview(app, id, url.as_ref()).map(|_| ())
@@ -1238,6 +1245,7 @@ impl AppState {
             tab.meta.title = title_from_url(url);
             tab.meta.load_error = Some(message.into());
             tab.meta.loading = false;
+            tab.navigation_id = None;
             tab.webview.clone()
         };
         if let Some(view) = view { view.hide()?; }
@@ -1287,13 +1295,31 @@ impl AppState {
     }
 
     pub fn reload(&self, id: &str) -> AppResult<()> {
-        let webview = lock(&self.0.data)?
-            .tabs
-            .iter()
+        let Some((webview, url)) = lock(&self.0.data)?.tabs.iter()
             .find(|tab| tab.meta.id == id)
-            .and_then(|tab| tab.webview.clone());
-        if let Some(webview) = webview {
+            .and_then(|tab| Some((tab.webview.clone()?, tab.meta.url.clone())))
+        else { return Ok(()) };
+        // Stopping the very first request can leave WebView2 on about:blank.
+        if is_web_url(&url) && webview.url()?.as_str() == "about:blank" {
+            self.navigate(webview.app_handle().clone(), id, &url)?;
+        } else {
             webview.reload()?;
+        }
+        Ok(())
+    }
+
+    pub fn stop_loading(&self, id: &str) -> AppResult<()> {
+        let view = lock(&self.0.data)?.tabs.iter()
+            .find(|tab| tab.meta.id == id && tab.meta.loading)
+            .and_then(|tab| tab.webview.clone());
+        if let Some(view) = view {
+            #[cfg(windows)]
+            crate::page_controls::stop(&view, self.clone())?;
+            #[cfg(not(windows))]
+            {
+                view.eval("window.stop()")?;
+                self.mark_loading(id, false, "")?;
+            }
         }
         Ok(())
     }
@@ -1360,6 +1386,11 @@ impl AppState {
 
     pub fn clear_history(&self) -> AppResult<()> {
         lock(&self.0.data)?.history.clear();
+        self.save_store()
+    }
+
+    pub fn remove_history_entry(&self, id: &str) -> AppResult<()> {
+        lock(&self.0.data)?.history.retain(|entry| entry.id != id);
         self.save_store()
     }
 
@@ -1781,7 +1812,7 @@ impl AppState {
             app.emit_to("chrome", UPDATE_EVENT, self.snapshot()?)?;
             return Err(error);
         }
-        self.mark_loading(&tab.id, true, url.as_str())?;
+        self.mark_loading(&tab.id, url.as_str() != "about:blank", url.as_str())?;
         self.apply_visibility()?;
         self.schedule_emit();
         self.schedule_save();
@@ -1802,7 +1833,10 @@ impl AppState {
         webview_tweaks::track_navigation(&webview, self.clone(), app, id.to_string(), private);
         webview_tweaks::track_download_progress(&webview, self.clone());
         webview_tweaks::track_favicon(&webview, self.clone(), id.to_string());
+        // Set the flag before navigating. A fast completion must not be
+        // overwritten when the WebView is attached below.
         if target_url.as_str() != "about:blank" {
+            self.mark_loading(id, true, target_url.as_str())?;
             if let Err(error) = webview.navigate(target_url) {
                 let _ = webview.close();
                 return Err(error.into());
@@ -1812,7 +1846,6 @@ impl AppState {
         let mut data = lock(&self.0.data)?;
         if let Some(tab) = data.tabs.iter_mut().find(|tab| tab.meta.id == id) {
             tab.webview = Some(webview);
-            tab.meta.loading = true;
             tab.suspended = false;
             tab.form_probe_pending = false;
             tab.form_probed_at = None;
@@ -1845,9 +1878,6 @@ impl AppState {
     }
 
     fn webview_builder(&self, id: &str, url: &Url, document: Option<Url>, private: bool) -> WebviewBuilder<Wry> {
-        let load_state = self.clone();
-        let load_id = id.to_string();
-
         let download_state = self.clone();
         let download_tab = id.to_string();
 
@@ -1860,6 +1890,9 @@ impl AppState {
         let builder = WebviewBuilder::new(id.to_string(), WebviewUrl::External(url.clone()));
         #[cfg(not(windows))]
         let builder = {
+            use tauri::webview::PageLoadEvent;
+            let load_state = self.clone();
+            let load_id = id.to_string();
             let state = self.clone();
             let source = id.to_owned();
             builder.on_new_window(move |url, _| {
@@ -1867,6 +1900,10 @@ impl AppState {
                     let _ = state.open_link(window.app_handle().clone(), &source, url, false);
                 }
                 tauri::webview::NewWindowResponse::Deny
+            }).on_page_load(move |_, payload| {
+                let started = matches!(payload.event(), PageLoadEvent::Started);
+                let _ = load_state.mark_loading(&load_id, started, payload.url().as_str());
+                load_state.schedule_emit();
             })
         };
         #[cfg(windows)]
@@ -1886,21 +1923,6 @@ impl AppState {
                 true
             })
             .focused(false)
-            .on_page_load(move |webview, payload| {
-                match payload.event() {
-                    PageLoadEvent::Started => {
-                        let _ = load_state.mark_loading(&load_id, true, payload.url().as_str());
-                    }
-                    PageLoadEvent::Finished => {
-                        let loaded_url = webview
-                            .url()
-                            .map(|url| url.to_string())
-                            .unwrap_or_else(|_| payload.url().to_string());
-                        let _ = load_state.mark_loading(&load_id, false, &loaded_url);
-                    }
-                }
-                load_state.schedule_emit();
-            })
             .on_document_title_changed(move |_webview, title| {
                 let _ = title_state.set_title(&title_id, &title);
                 title_state.schedule_emit();
@@ -1944,16 +1966,55 @@ impl AppState {
         };
         if let Some(tab) = data.tabs.iter_mut().find(|tab| tab.meta.id == id) {
             if tab.meta.load_error.is_some() { return Ok(()); }
+            tab.navigation_id = None;
             tab.meta.loading = loading;
             // Закреплённая иконка хранится в store: временный сброс во время
             // загрузки не должен стирать последнюю сохранённую иконку.
-            if loading && !tab.meta.pinned {
+            if loading && !tab.meta.pinned && favicon_domain(&tab.meta.url) != favicon_domain(url) {
                 tab.meta.favicon = cached;
             }
             if url.starts_with("http://") || url.starts_with("https://") {
                 tab.meta.url = url.to_string();
             }
         }
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn navigation_started(&self, id: &str, navigation: u64) -> AppResult<()> {
+        let mut data = lock(&self.0.data)?;
+        let Some(tab) = data.tabs.iter_mut().find(|tab| tab.meta.id == id) else { return Ok(()) };
+        if tab.meta.load_error.is_some() || (tab.webview.is_none() && tab.meta.url.starts_with("altro://")) {
+            return Ok(());
+        }
+        tab.navigation_id = Some(navigation);
+        tab.meta.loading = true;
+        drop(data);
+        self.schedule_emit();
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn navigation_finished(&self, id: &str, navigation: Option<u64>, source: &str) -> AppResult<()> {
+        let mut data = lock(&self.0.data)?;
+        let cached = favicon_domain(source).and_then(|key| data.favicons.get(&key).cloned());
+        let Some(tab) = data.tabs.iter_mut().find(|tab| tab.meta.id == id) else { return Ok(()) };
+        if !tab.meta.loading || (navigation.is_some() && tab.navigation_id != navigation) {
+            return Ok(());
+        }
+        tab.navigation_id = None;
+        tab.meta.loading = false;
+        // When the user stops a pending request, the old document can still
+        // be on screen. Restore its address without recording another visit.
+        if is_web_url(source) && tab.meta.url != source {
+            if !tab.meta.pinned && favicon_domain(&tab.meta.url) != favicon_domain(source) {
+                tab.meta.favicon = cached;
+            }
+            tab.meta.url = source.to_string();
+        }
+        drop(data);
+        self.schedule_emit();
+        self.schedule_save();
         Ok(())
     }
 
@@ -2319,6 +2380,8 @@ impl AppState {
     ) -> AppResult<bool> {
         let (title, private) = {
             let mut data = lock(&self.0.data)?;
+            let domain = favicon_domain(url);
+            let cached = domain.as_ref().and_then(|key| data.favicons.get(key).cloned());
             let Some(tab) = data.tabs.iter_mut().find(|tab| tab.meta.id == id) else {
                 return Ok(false);
             };
@@ -2328,6 +2391,9 @@ impl AppState {
                 return Ok(false);
             }
             if tab.meta.url != url {
+                if !tab.meta.pinned && favicon_domain(&tab.meta.url) != domain {
+                    tab.meta.favicon = cached;
+                }
                 tab.meta.title = Url::parse(url)
                     .map(|parsed| title_from_url(&parsed))
                     .unwrap_or_else(|_| "Загрузка…".into());
@@ -3450,6 +3516,64 @@ mod tests {
             state.snapshot().unwrap().active_tab_id.as_deref(),
             Some(a.id.as_str())
         );
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn only_current_navigation_finishes_the_loading_indicator() {
+        let state = AppState::new();
+        let id = state.create_tab().unwrap().id;
+        let url = "https://example.com/";
+        state.mark_loading(&id, true, url).unwrap();
+        state.navigation_started(&id, 1).unwrap();
+        state.navigation_started(&id, 2).unwrap();
+        state.navigation_finished(&id, Some(1), "https://old.example/").unwrap();
+        let tab = &state.snapshot().unwrap().tabs[0];
+        assert!(tab.loading);
+        assert_eq!(tab.url, url);
+        state.navigation_finished(&id, Some(2), url).unwrap();
+        assert!(!state.snapshot().unwrap().tabs[0].loading);
+        state.navigation_started(&id, 3).unwrap();
+        state.navigation_finished(&id, Some(3), "").unwrap();
+        assert!(!state.snapshot().unwrap().tabs[0].loading);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn stopped_navigation_restores_source_and_keeps_other_tabs_loading() {
+        let state = AppState::new();
+        let first = state.create_tab().unwrap().id;
+        let second = state.create_tab().unwrap().id;
+        let original = "https://example.com/";
+        state.apply_navigation(&first, original, false, false).unwrap();
+        state.set_favicon(&first, "data:image/png;base64,QUJD").unwrap();
+        for id in [&first, &second] {
+            state.mark_loading(id, true, "https://other.example/").unwrap();
+            state.navigation_started(id, 7).unwrap();
+        }
+        state.navigation_finished(&first, None, original).unwrap();
+        state.navigation_finished(&first, Some(7), "https://other.example/").unwrap();
+        let snapshot = state.snapshot().unwrap();
+        assert!(!snapshot.tabs[0].loading);
+        assert_eq!(snapshot.tabs[0].url, original);
+        assert!(snapshot.tabs[0].favicon.is_some());
+        assert!(snapshot.tabs[1].loading);
+        assert_eq!(snapshot.history.len(), 1);
+    }
+
+    #[test]
+    fn history_removal_keeps_other_visits_to_same_page() {
+        let state = AppState::new();
+        let id = state.create_tab().unwrap().id;
+        for url in ["https://a.example/", "https://b.example/", "https://a.example/"] {
+            state.apply_navigation(&id, url, false, false).unwrap();
+        }
+        let first = state.snapshot().unwrap().history[0].id.clone();
+        state.remove_history_entry(&first).unwrap();
+        let visits = state.snapshot().unwrap().history;
+        assert_eq!(visits.len(), 2);
+        assert_eq!(visits[1].url, "https://a.example/");
+        assert_ne!(visits[1].id, first);
     }
 
     #[test]

@@ -23,7 +23,31 @@ if (!process.argv.includes('--http-only')) https.createServer({cert:fs.readFileS
   res.writeHead(200, {'Content-Length':fs.statSync(file).size});
   fs.createReadStream(file).pipe(res);
 }).listen(38941,'127.0.0.1');
+let slowStatus = 'idle';
 http.createServer((req,res) => {
+  if (req.url === '/slow-status') { res.end(slowStatus); return; }
+  if (req.url === '/slow-page') {
+    slowStatus = 'loading';
+    const timer = setTimeout(() => {
+      slowStatus = 'finished';
+      res.end('<title>Unexpected finish</title>');
+    }, 20000);
+    res.on('close', () => {
+      clearTimeout(timer);
+      if (!res.writableEnded) slowStatus = 'cancelled';
+    });
+    return;
+  }
+  if (req.url === '/icon-page') {
+    res.writeHead(200, {'Content-Type':'text/html; charset=utf-8'});
+    res.end('<title>Altro · Тест иконки</title><link rel="icon" href="/mark.svg"><a href="/slow-page">Wait</a>');
+    return;
+  }
+  if (req.url === '/mark.svg') {
+    res.writeHead(200, {'Content-Type':'image/svg+xml'});
+    res.end('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><circle cx="16" cy="16" r="13" fill="black"/></svg>');
+    return;
+  }
   if (req.url === '/start') { res.writeHead(302,{Location:'/page'}).end(); return; }
   if (req.url === '/missing') { res.writeHead(404).end('QA missing'); return; }
   if (req.url === '/authorize') {

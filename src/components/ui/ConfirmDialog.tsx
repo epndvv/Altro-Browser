@@ -20,7 +20,7 @@ export function ConfirmDialog({ title, message, confirmLabel, onConfirm, onCance
         <strong class="confirm-title">{title}</strong>
         <p class="confirm-message">{message}</p>
         <div class="confirm-actions">
-          <button class="confirm-btn" type="button" onClick={onCancel}>
+          <button class="confirm-btn" type="button" autofocus onClick={onCancel}>
             Отмена
           </button>
           <button class="confirm-btn is-danger" type="button" onClick={onConfirm}>

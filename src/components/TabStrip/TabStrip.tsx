@@ -15,6 +15,7 @@ import {
   tabs,
 } from "../../store/app";
 import { Icon } from "../ui/Icon";
+import { Favicon } from "../ui/Favicon";
 
 /** Совпадает с --dur в app.css: столько живёт анимация закрытия. */
 const CLOSE_MS = 140;
@@ -32,7 +33,7 @@ function prefersReducedMotion(): boolean {
 // Изменение заголовка или иконки не меняет порядок и ширину вкладок.
 const tabLayout = computed(() => JSON.stringify(tabs.value.map(({ id, pinned }) => [id, pinned])));
 
-/** Монохромная метка вкладки: первая буква хоста вместо цветного фавикона. */
+/** Первая буква хоста, если у сайта нет иконки. */
 function tabMark(tab: TabMeta): string {
   try {
     const host = new URL(tab.url).hostname.replace(/^www\./, "");
@@ -502,6 +503,7 @@ export function TabStrip() {
               class={`tab${isActive ? " is-active" : ""}${tab.loading ? " is-loading" : ""}${tab.pinned ? " is-pinned" : ""}${isNarrow ? " is-narrow" : ""}${tab.private ? " is-private" : ""}${closing.has(tab.id) ? " is-closing" : ""}`}
               role="tab"
               aria-selected={isActive}
+              aria-busy={tab.loading}
               tabIndex={0}
               title={`${tab.private ? "Приватная вкладка · " : ""}${tab.title} — ${tab.url}`}
               onClick={() => {
@@ -527,12 +529,19 @@ export function TabStrip() {
               }}
             >
               <span class="tab-favicon" aria-hidden="true">
-                {tab.favicon ? (
-                  <img src={tab.favicon} alt="" draggable={false} />
-                ) : tab.pinned || tab.url === "altro://newtab" ? (
-                  <img class="tab-app-icon" src={appIcon} alt="" draggable={false} />
+                {tab.loading ? (
+                  <svg class="tab-spinner" viewBox="0 0 16 16" width="16" height="16" fill="none">
+                    <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="2"
+                      stroke-linecap="round" stroke-dasharray="26 12" />
+                  </svg>
+                ) : tab.url === "altro://history" ? (
+                  <Icon name="history" />
+                ) : tab.url === "altro://downloads" ? (
+                  <Icon name="download" />
+                ) : tab.url.startsWith("altro://") ? (
+                  <Favicon src={appIcon} fallback="A" />
                 ) : (
-                  tabMark(tab)
+                  <Favicon src={tab.favicon} fallback={tabMark(tab)} />
                 )}
               </span>
               {!tab.pinned && <span class="tab-title">{tab.title}</span>}

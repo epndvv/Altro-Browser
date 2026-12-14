@@ -26,6 +26,27 @@ fn report(stage: &str, result: Result<()>) {
     if let Err(error) = result { diagnostics::event(stage, json!({"hresult": error.code().0})); }
 }
 
+fn source_url(core: &ICoreWebView2) -> String {
+    let mut source = PWSTR::null();
+    unsafe {
+        if core.Source(&mut source).is_ok() { take_pwstr(source) } else { String::new() }
+    }
+}
+
+pub fn stop(view: &Webview, state: AppState) -> tauri::Result<()> {
+    let tab = view.label().to_owned();
+    view.with_webview(move |platform| unsafe {
+        report("navigation.stop.failed", (|| {
+            let core = platform.controller().CoreWebView2()?;
+            core.Stop()?;
+            // Stop can precede NavigationStarting. Do not rely on a completion
+            // callback for an uncommitted request.
+            let _ = state.navigation_finished(&tab, None, &source_url(&core));
+            Ok(())
+        })());
+    })
+}
+
 pub fn step_zoom(view: &Webview, state: AppState, direction: i8) -> tauri::Result<()> {
     let id = view.label().to_owned();
     view.with_webview(move |platform| unsafe {
@@ -61,6 +82,7 @@ fn defer(app: AppHandle, task: UiTask) {
 }
 
 pub unsafe fn install(platform: &PlatformWebview, core: &ICoreWebView2, state: &AppState, app: &AppHandle, id: &str, private: bool) -> Result<()> {
+    track_loading(core, state, id, private)?;
     let mut token = 0;
     let env = platform.environment();
     let popup_state = state.clone();
@@ -122,25 +144,38 @@ pub unsafe fn install(platform: &PlatformWebview, core: &ICoreWebView2, state: &
         Ok(())
     })), &mut token)?;
 
+    track_diagnostics(core, id, private)
+}
+
+unsafe fn track_loading(core: &ICoreWebView2, state: &AppState, id: &str, private: bool) -> Result<()> {
+    let mut token = 0;
     // Keep only sanitized in-flight document origins, local to this WebView.
     let origins = Rc::new(RefCell::new(HashMap::new()));
     let starts = origins.clone();
+    let start_state = state.clone();
     let tab = id.to_owned();
     core.add_NavigationStarting(&NavigationStartingEventHandler::create(Box::new(move |_, args| {
         if let Some(args) = args {
             let (mut uri, mut nav, mut redirect) = (PWSTR::null(), 0, Default::default());
             args.Uri(&mut uri)?; args.NavigationId(&mut nav)?; args.IsRedirected(&mut redirect)?;
-            let origin = Url::parse(&take_pwstr(uri)).ok().map(|u| diagnostics::origin(&u, private));
+            let uri = take_pwstr(uri);
+            if uri == "about:blank" { return Ok(()); }
+            let _ = start_state.navigation_started(&tab, nav);
+            let origin = Url::parse(&uri).ok().map(|u| diagnostics::origin(&u, private));
             diagnostics::event("navigation.start", json!({"tab":tab,"navigation":nav,"origin":origin,"redirect":redirect.as_bool()}));
             starts.borrow_mut().insert(nav, origin);
         }
         Ok(())
     })), &mut token)?;
     let tab = id.to_owned();
-    core.add_NavigationCompleted(&NavigationCompletedEventHandler::create(Box::new(move |_, args| {
+    let finish_state = state.clone();
+    core.add_NavigationCompleted(&NavigationCompletedEventHandler::create(Box::new(move |core, args| {
         if let Some(args) = args {
             let (mut nav, mut success, mut status) = (0, Default::default(), Default::default());
-            args.NavigationId(&mut nav)?; args.IsSuccess(&mut success)?; args.WebErrorStatus(&mut status)?;
+            args.NavigationId(&mut nav)?;
+            let source = core.as_ref().map(source_url).unwrap_or_default();
+            let _ = finish_state.navigation_finished(&tab, Some(nav), &source);
+            args.IsSuccess(&mut success)?; args.WebErrorStatus(&mut status)?;
             let mut http = 0;
             let http = args.cast::<ICoreWebView2NavigationCompletedEventArgs2>().and_then(|a| a.HttpStatusCode(&mut http)).ok().map(|_| http);
             diagnostics::event("navigation.complete", json!({"tab":tab,"navigation":nav,"origin":origins.borrow_mut().remove(&nav),"success":success.as_bool(),"webErrorStatus":status.0,"http":http}));
@@ -149,6 +184,24 @@ pub unsafe fn install(platform: &PlatformWebview, core: &ICoreWebView2, state: &
         }
         Ok(())
     })), &mut token)?;
+    let failure_state = state.clone();
+    let tab = id.to_owned();
+    core.add_ProcessFailed(&ProcessFailedEventHandler::create(Box::new(move |_, args| {
+        if let Some(args) = args {
+            let mut kind = Default::default();
+            args.ProcessFailedKind(&mut kind)?;
+            if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
+                || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
+                let _ = failure_state.navigation_finished(&tab, None, "");
+            }
+            diagnostics::event("webview.process.failed", json!({"tab":tab,"kind":kind.0}));
+        }
+        Ok(())
+    })), &mut token)
+}
+
+unsafe fn track_diagnostics(core: &ICoreWebView2, id: &str, private: bool) -> Result<()> {
+    let mut token = 0;
     let tab = id.to_owned();
     if let Ok(core2) = core.cast::<ICoreWebView2_2>() {
         core2.add_WebResourceResponseReceived(&WebResourceResponseReceivedEventHandler::create(Box::new(move |_, args| {
@@ -177,15 +230,6 @@ pub unsafe fn install(platform: &PlatformWebview, core: &ICoreWebView2, state: &
                 let origin = Url::parse(&take_pwstr(uri)).ok().map(|u| diagnostics::origin(&u, private));
                 diagnostics::event("page.report", json!({"tab":tab,"origin":origin,"category":kind}));
             }
-        }
-        Ok(())
-    })), &mut token)?;
-    let tab = id.to_owned();
-    core.add_ProcessFailed(&ProcessFailedEventHandler::create(Box::new(move |_, args| {
-        if let Some(args) = args {
-            let mut kind = Default::default();
-            args.ProcessFailedKind(&mut kind)?;
-            diagnostics::event("webview.process.failed", json!({"tab":tab,"kind":kind.0}));
         }
         Ok(())
     })), &mut token)

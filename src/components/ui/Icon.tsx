@@ -2,6 +2,8 @@ export type IconName =
   | "arrowLeft"
   | "arrowRight"
   | "reload"
+  | "history"
+  | "chevronLeft"
   | "plus"
   | "close"
   | "search"
@@ -27,6 +29,8 @@ const paths: Record<IconName, string> = {
   arrowLeft: "M19 12H5M12 19l-7-7 7-7",
   arrowRight: "M5 12h14M12 5l7 7-7 7",
   reload: "M20.5 12a8.5 8.5 0 1 1-2.5-6M20.5 4v5h-5",
+  history: "M3 11a9 9 0 1 1 2.5 7.3M3 5.5V11h5.5M12 7v5l3.5 2",
+  chevronLeft: "m15 6-6 6 6 6",
   plus: "M12 5v14M5 12h14",
   close: "M18 6 6 18M6 6l12 12",
   search: "M10.8 18.6a7.8 7.8 0 1 0 0-15.6 7.8 7.8 0 0 0 0 15.6ZM21 21l-4.4-4.4",

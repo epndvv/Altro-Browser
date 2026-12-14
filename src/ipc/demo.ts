@@ -270,10 +270,20 @@ export const demoIpc: BrowserIpc = {
   navBack: snapshot,
   navForward: snapshot,
   navReload: snapshot,
+  async navStop(id) {
+    const tab = demoFind(id);
+    if (tab) tab.loading = false;
+    return demoSnapshot();
+  },
   async uiOverlay() {},
   async uiFocusTab() {},
   async historyClear() {
     demoHistory.length = 0;
+    return demoSnapshot();
+  },
+  async historyRemove(id) {
+    const index = demoHistory.findIndex((entry) => entry.id === id);
+    if (index >= 0) demoHistory.splice(index, 1);
     return demoSnapshot();
   },
   async bookmarkToggle(id) {

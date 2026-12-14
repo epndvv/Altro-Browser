@@ -368,6 +368,12 @@ pub async fn nav_reload(
 }
 
 #[tauri::command]
+pub async fn nav_stop(state: State<'_, AppState>, id: String) -> AppResult<BrowserSnapshot> {
+    state.stop_loading(&id)?;
+    state.snapshot()
+}
+
+#[tauri::command]
 pub async fn ui_overlay(state: State<'_, AppState>, active: bool) -> AppResult<()> {
     state.set_overlay(active)
 }
@@ -383,6 +389,12 @@ pub async fn history_clear(
     state: State<'_, AppState>,
 ) -> AppResult<BrowserSnapshot> {
     state.clear_history()?;
+    state.snapshot()
+}
+
+#[tauri::command]
+pub async fn history_remove(state: State<'_, AppState>, id: String) -> AppResult<BrowserSnapshot> {
+    state.remove_history_entry(&id)?;
     state.snapshot()
 }
 

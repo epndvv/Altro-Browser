@@ -149,6 +149,73 @@ try {
     });
     assert.equal(await run(`!!document.querySelector('.update-notice-action')`),false);
     console.log(status);
+  } else if (mode === 'loading') {
+    const base = 'http://altro-qa.test:38943';
+    const slow = () => fetch('http://127.0.0.1:38943/slow-status').then(r => r.text());
+    const idle = () => run(`!!document.querySelector('.navbar [aria-label="Обновить"]') && !document.querySelector('.tab.is-active .tab-spinner')`);
+    const pending = () => run(`!!document.querySelector('.navbar [aria-label="Остановить загрузку"]')
+      && !!document.querySelector('.tab.is-active .tab-spinner') && !document.querySelector('.tab.is-active img')`);
+    await submitAddress(base + '/icon-page');
+    await until(async () => (await snapshot()).tabs.some(t => t.url === base + '/icon-page' && !t.loading && t.favicon && !t.loadError));
+    await until(() => run(`!!document.querySelector('.tab.is-active .site-favicon[data-tone="dark"]')`));
+    assert.ok(await idle());
+    const icon = await run(`document.querySelector('.tab.is-active img').src`);
+    await submitAddress(base + '/slow-page');
+    await until(pending);
+    await until(async () => await slow() === 'loading');
+    const transform = () => run(`getComputedStyle(document.querySelector('.tab-spinner')).transform`);
+    const initial = await transform();
+    await delay(240);
+    if (!await run(`matchMedia('(prefers-reduced-motion: reduce)').matches`)) assert.notEqual(await transform(), initial);
+    await run(`document.querySelector('.navbar [aria-label="Остановить загрузку"]').click()`);
+    await until(idle);
+    await until(async () => await slow() === 'cancelled');
+    await until(() => run(`!!document.querySelector('.tab.is-active img')`));
+    assert.equal(await run(`document.querySelector('.tab.is-active img').src`), icon);
+    console.log('PASS spinner replaces favicon, Stop cancels the HTTP request and restores the icon');
+    await submitAddress(base + '/slow-page');
+    await until(pending);
+    await run(`document.querySelector('.tab-add').click()`);
+    await until(async () => await idle() && await run(`!!document.querySelector('.tab:not(.is-active) .tab-spinner')`));
+    await run(`document.querySelector('.tab.is-loading').click()`);
+    await until(pending);
+    await run(`window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))`);
+    await until(idle);
+    await submitAddress(base + '/missing');
+    await until(async () => (await snapshot()).tabs.some(t => t.url === base + '/missing' && !t.loading));
+    await until(idle);
+    console.log('PASS foreground/background loading, Escape, HTTP 404');
+    await run(`window.dispatchEvent(new KeyboardEvent('keydown',{ctrlKey:true,key:'h',code:'KeyH'}))`);
+    await until(() => run(`document.querySelectorAll('.chrome-history-row').length >= 2`));
+    assert.ok(await run(`[...document.querySelectorAll('.tab')].every((t,i,all) =>
+      getComputedStyle(t).borderLeftWidth==='0px' && (!i || Math.abs(t.getBoundingClientRect().left-all[i-1].getBoundingClientRect().right)<0.1))`));
+    await run(`document.querySelector('.history-clear').click()`);
+    await until(() => run(`!!document.querySelector('.confirm-dialog')`));
+    await run(`document.querySelector('.confirm-btn').click()`);
+    const count = (await snapshot()).history.length;
+    await run(`document.querySelector('.history-remove').click()`);
+    await until(async () => (await snapshot()).history.length === count - 1);
+    await run(`(()=>{const field=document.querySelector('.history-search input');field.value='no-match-for-qa';field.dispatchEvent(new Event('input',{bubbles:true}))})()`);
+    await until(() => run(`!!document.querySelector('.chrome-empty-state')`));
+    await run(`document.querySelector('.history-search button').click()`);
+    await until(() => run(`!!document.querySelector('.chrome-history-row')`));
+    console.log('PASS tab spacing, history search, clear confirmation and single-entry removal');
+    await run(`document.querySelector('[aria-label="Меню"]').click()`);
+    await until(() => run(`!!document.querySelector('.history-menu .menu-item')`));
+    await run(`document.querySelector('.history-menu .menu-item').focus()`);
+    await until(() => run(`document.querySelector('.recent-pages')?.offsetWidth > 0`));
+    const addresses = await run(`[...document.querySelectorAll('.recent-pages button[title]')].map(b=>b.title)`);
+    assert.ok(addresses.length > 0 && addresses.length <= 5 && new Set(addresses).size === addresses.length);
+    await run(`document.querySelector('.menu-backdrop').click()`);
+    const originalTheme = await run(`document.documentElement.dataset.theme`);
+    for (const theme of ['dark','light']) {
+      await run(`document.documentElement.dataset.theme='${theme}'`);
+      const icons = await run(`[...document.querySelectorAll('.site-favicon[data-tone]')].map(e=>[e.dataset.tone, getComputedStyle(e).filter])`);
+      assert.ok(icons.length);
+      for (const [tone, filter] of icons) assert.equal(filter !== 'none', tone === theme);
+    }
+    await run(`document.documentElement.dataset.theme='${originalTheme}'`);
+    console.log('PASS recent pages and theme-specific favicon contrast');
   } else if (mode === 'failures') {
     const id = (await snapshot()).activeTabId;
     const nav = input => run(`window.__TAURI_INTERNALS__.invoke('nav_to',${JSON.stringify({id,input})})`);

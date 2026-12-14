@@ -1,7 +1,8 @@
-import { canBack, canForward, navBack, navForward, navReload } from "../../store/app";
+import { activeTab, canBack, canForward, navBack, navForward, navReload, navStop } from "../../store/app";
 import { Icon } from "../ui/Icon";
 
 export function NavBar() {
+  const loading = activeTab.value?.loading;
   return (
     <div class="navbar" aria-label="Навигация">
       <button
@@ -27,11 +28,11 @@ export function NavBar() {
       <button
         class="icon-btn"
         type="button"
-        title="Обновить · Ctrl+R"
-        aria-label="Обновить"
-        onClick={() => void navReload()}
+        title={loading ? "Остановить загрузку · Esc" : "Обновить · Ctrl+R"}
+        aria-label={loading ? "Остановить загрузку" : "Обновить"}
+        onClick={() => void (loading ? navStop() : navReload())}
       >
-        <Icon name="reload" size={15} />
+        <Icon name={loading ? "close" : "reload"} size={loading ? 18 : 15} />
       </button>
     </div>
   );

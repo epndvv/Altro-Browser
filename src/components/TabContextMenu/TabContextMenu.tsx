@@ -8,6 +8,7 @@ import {
   closedTabs,
   openInNewTab,
   navReload,
+  navStop,
   reopenClosedTab,
   togglePin,
   tabMenu,
@@ -41,11 +42,11 @@ export function TabContextMenu() {
     { id: "new", label: "Новая вкладка", hint: "Ctrl+T", icon: "plus", run: () => void addTab() },
     {
       id: "reload",
-      label: "Обновить",
-      hint: "Ctrl+R",
-      icon: "reload",
+        label: tab.loading ? "Остановить загрузку" : "Обновить",
+        hint: tab.loading ? "Esc" : "Ctrl+R",
+        icon: tab.loading ? "close" : "reload",
       disabled: internal,
-      run: () => void navReload(tab.id),
+        run: () => void (tab.loading ? navStop(tab.id) : navReload(tab.id)),
     },
     {
       id: "duplicate",

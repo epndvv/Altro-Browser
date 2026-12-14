@@ -1,13 +1,14 @@
-import { useMemo, useState } from "preact/hooks";
+import { useCallback, useMemo, useRef, useState } from "preact/hooks";
 import type { HistoryEntry } from "../../ipc/bridge";
-import { clearHistory, favicons, history, navigate } from "../../store/app";
+import { clearHistory, favicons, history, navigate, openInNewTab, removeHistoryEntry } from "../../store/app";
 import { faviconKeyOf, hostOf } from "../../utils/downloads";
 import { dayLabel } from "../../utils/dates";
 import { useVirtualWindow } from "../../utils/virtualList";
 import { Icon } from "../ui/Icon";
+import { Favicon } from "../ui/Favicon";
 
-const HISTORY_DAY_HEIGHT = 32;
-const HISTORY_ROW_HEIGHT = 60;
+const HISTORY_DAY_HEIGHT = 44;
+const HISTORY_ROW_HEIGHT = 56;
 const VIRTUALIZE_AFTER = 240;
 
 type HistoryRow =
@@ -16,13 +17,9 @@ type HistoryRow =
 
 const historyTime = new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" });
 
-function resultLabel(count: number, total: number, filtered: boolean): string {
-  if (!filtered) return `${total} записей`;
-  return `${count} из ${total} записей`;
-}
-
 export function HistoryPage() {
   const [query, setQuery] = useState("");
+  const search = useRef<HTMLInputElement>(null);
   const needle = query.trim().toLowerCase();
 
   const items = useMemo(
@@ -42,11 +39,16 @@ export function HistoryPage() {
   const rows = useMemo<HistoryRow[]>(() => {
     const next: HistoryRow[] = [];
     let previousDay = "";
+    const now = new Date();
+    const today = dayLabel(now.getTime() / 1000);
+    now.setDate(now.getDate() - 1);
+    const yesterday = dayLabel(now.getTime() / 1000);
 
     for (const item of items) {
       const label = dayLabel(item.visitedAt);
       if (label !== previousDay) {
-        next.push({ type: "day", key: `day-${label}-${item.visitedAt}`, label });
+        const prefix = label === today ? "Сегодня · " : label === yesterday ? "Вчера · " : "";
+        next.push({ type: "day", key: `day-${label}`, label: prefix + label });
         previousDay = label;
       }
       next.push({ type: "entry", key: item.id, item });
@@ -57,10 +59,18 @@ export function HistoryPage() {
 
   const virtual = useVirtualWindow<HTMLElement>({
     count: rows.length,
-    rowHeight: (index) => (rows[index]?.type === "day" ? HISTORY_DAY_HEIGHT : HISTORY_ROW_HEIGHT),
+    rowHeight: useCallback((index: number) => rows[index]?.type === "day" ? HISTORY_DAY_HEIGHT : HISTORY_ROW_HEIGHT, [rows]),
     threshold: VIRTUALIZE_AFTER,
   });
   const visibleRows = rows.slice(virtual.start, virtual.end);
+  const changeQuery = (value: string) => {
+    virtual.containerRef.current?.scrollTo(0, 0);
+    setQuery(value);
+  };
+  const resetSearch = () => {
+    changeQuery("");
+    search.current?.focus();
+  };
 
   return (
     <main
@@ -69,35 +79,44 @@ export function HistoryPage() {
       onScroll={virtual.onScroll}
     >
       <section class="chrome-page-content" aria-labelledby="history-title">
-        <label class="chrome-search-field chrome-page-search">
+        <header class="history-header">
+          <h1 id="history-title">История</h1>
+          <span class="history-total" aria-live="polite">
+            {needle ? `${items.length} из ${history.value.length}` : history.value.length}
+          </span>
+          {history.value.length > 0 && (
+            <button class="history-clear" type="button" onClick={clearHistory}>
+              <Icon name="trash" size={15} /> Очистить историю
+            </button>
+          )}
+        </header>
+        <div class="chrome-search-field history-search">
           <Icon name="search" size={16} />
           <input
-            type="text"
+            ref={search}
+            type="text" aria-label="Поиск по истории"
             placeholder="Поиск по истории"
             value={query}
             autocomplete="off"
             spellcheck={false}
-            onInput={(event) => setQuery((event.target as HTMLInputElement).value)}
+            onInput={(event) => changeQuery(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && query) {
+                event.preventDefault();
+                resetSearch();
+              }
+            }}
           />
-        </label>
-
-        <header class="chrome-page-header">
-          <h1 id="history-title">История</h1>
-          {history.value.length > 0 && (
-            <button class="chrome-page-action" type="button" onClick={() => void clearHistory()}>
-              Очистить историю
+          {query && (
+            <button class="icon-btn" type="button" aria-label="Сбросить поиск" onClick={resetSearch}>
+              <Icon name="close" />
             </button>
           )}
-        </header>
-
-        <div class="chrome-list-meta">
-          <span>{resultLabel(items.length, history.value.length, needle.length > 0)}</span>
-          {virtual.enabled && <span>Показаны только видимые строки</span>}
         </div>
 
         {items.length === 0 ? (
           <div class="chrome-empty-state">
-            <Icon name="search" size={32} />
+            <Icon name={needle ? "search" : "history"} size={32} />
             <strong>{needle ? "Ничего не найдено" : "История пока пуста"}</strong>
             <span>
               {needle
@@ -106,14 +125,14 @@ export function HistoryPage() {
             </span>
           </div>
         ) : (
-          <div class="chrome-card chrome-list-card" role="list">
+          <div class="chrome-list-card" role="list">
             {virtual.before > 0 && (
               <div class="chrome-virtual-spacer" style={{ height: `${virtual.before}px` }} aria-hidden="true" />
             )}
             {visibleRows.map((row) => {
               if (row.type === "day") {
                 return (
-                  <div key={row.key} class="chrome-history-day" role="presentation">
+                  <div key={row.key} class="chrome-history-day" role="heading" aria-level={2}>
                     {row.label}
                   </div>
                 );
@@ -121,29 +140,32 @@ export function HistoryPage() {
 
               const item = row.item;
               const favicon = favicons.value[faviconKeyOf(item.url)];
+              const host = hostOf(item.url);
+              const title = item.title || host;
 
               return (
-                <button
-                  key={row.key}
-                  class="chrome-history-row"
-                  type="button"
-                  role="listitem"
-                  title={item.url}
-                  onClick={() => void navigate(item.url)}
-                >
-                  <span class="chrome-history-favicon" aria-hidden="true">
-                    {favicon ? (
-                      <img src={favicon} alt="" draggable={false} />
-                    ) : (
-                      <Icon name="home" size={14} />
-                    )}
-                  </span>
-                  <span class="chrome-history-main">
-                    <strong>{item.title || hostOf(item.url)}</strong>
-                    <small>{hostOf(item.url)}</small>
-                  </span>
-                  <time class="chrome-history-time">{historyTime.format(item.visitedAt * 1000)}</time>
-                </button>
+                <div key={row.key} class="chrome-history-row" role="listitem">
+                  <button
+                    class="history-open"
+                    type="button"
+                    title={item.url}
+                    onClick={(event) => event.ctrlKey || event.metaKey ? void openInNewTab(item.url) : void navigate(item.url)}
+                    onAuxClick={(event) => { if (event.button === 1) void openInNewTab(item.url); }}
+                  >
+                    <span class="chrome-history-favicon" aria-hidden="true">
+                      <Favicon src={favicon} fallback={host.charAt(0).toUpperCase()} />
+                    </span>
+                    <span class="chrome-history-main">
+                      <strong dir="auto">{title}</strong>
+                      <small>{host}</small>
+                    </span>
+                    <time class="chrome-history-time">{historyTime.format(item.visitedAt * 1000)}</time>
+                  </button>
+                  <button class="icon-btn history-remove" type="button" title="Удалить из истории"
+                    aria-label={`Удалить из истории «${title}»`} onClick={() => void removeHistoryEntry(item.id)}>
+                    <Icon name="close" />
+                  </button>
+                </div>
               );
             })}
             {virtual.after > 0 && (

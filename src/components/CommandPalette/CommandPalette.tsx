@@ -73,7 +73,7 @@ export function CommandPalette() {
       id: "history-page",
       label: "Открыть историю",
       hint: "Ctrl+H",
-      icon: "search",
+      icon: "history",
       run: () => void openInNewTab("altro://history"),
     },
     {
@@ -139,12 +139,12 @@ export function CommandPalette() {
         run: () => void navigate(item.url),
       });
     }
-    for (const item of history.value.filter(matches).slice(0, 5)) {
+    for (const item of history.value.filter(matches).slice(-5).reverse()) {
       commands.push({
         id: `history-${item.id}`,
         label: item.title || item.url,
         hint: "история",
-        icon: "enter",
+        icon: "history",
         run: () => void navigate(item.url),
       });
     }

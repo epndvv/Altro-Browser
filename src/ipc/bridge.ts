@@ -157,6 +157,10 @@ const desktop = {
     return invoke<BrowserSnapshot>("nav_reload", { id });
   },
 
+  navStop(id: string): Promise<BrowserSnapshot> {
+    return invoke<BrowserSnapshot>("nav_stop", { id });
+  },
+
   uiOverlay(active: boolean): Promise<void> {
     return invoke<void>("ui_overlay", { active });
   },
@@ -168,6 +172,10 @@ const desktop = {
 
   historyClear(): Promise<BrowserSnapshot> {
     return invoke<BrowserSnapshot>("history_clear");
+  },
+
+  historyRemove(id: string): Promise<BrowserSnapshot> {
+    return invoke<BrowserSnapshot>("history_remove", { id });
   },
 
   bookmarkToggle(id: string): Promise<BrowserSnapshot> {

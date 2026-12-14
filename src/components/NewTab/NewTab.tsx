@@ -13,6 +13,7 @@ import { hostOf } from "../../utils/downloads";
 import { SuggestionList } from "../SearchSuggest/SuggestionList";
 import { useSearchSuggest } from "../SearchSuggest/useSearchSuggest";
 import { Icon, type IconName } from "../ui/Icon";
+import { Favicon } from "../ui/Favicon";
 
 interface BookmarkErrors {
   title?: string;
@@ -179,11 +180,7 @@ export function NewTab() {
                     onClick={() => void navigate(item.url)}
                   >
                     <span class="bookmark-tile-mark" aria-hidden="true">
-                      {item.favicon ? (
-                        <img src={item.favicon} alt="" draggable={false} />
-                      ) : (
-                        initialOf(item)
-                      )}
+                      <Favicon src={item.favicon} fallback={initialOf(item)} />
                     </span>
                     <span class="bookmark-tile-title">{item.title || hostOf(item.url)}</span>
                   </button>

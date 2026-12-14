@@ -126,7 +126,7 @@ html:not([data-desktop="true"]) .app {
   --tab-faint: var(--faint);
   display: flex;
   align-items: flex-end;
-  gap: 6px;
+  gap: 0;
   flex: 0 1 auto;
   min-width: 0;
   height: 40px;
@@ -159,7 +159,6 @@ html:not([data-desktop="true"]) .app {
   flex: 0 1 200px;
   padding: 0 8px 0 10px;
   border: 0;
-  border-left: 1px solid transparent;
   border-radius: 10px 10px 0 0;
   background: transparent;
   color: var(--tab-muted);
@@ -168,11 +167,6 @@ html:not([data-desktop="true"]) .app {
   transition: transform var(--dur) var(--ease), opacity var(--dur) var(--ease),
     background-color var(--dur) var(--ease);
   animation: tab-in var(--dur) var(--ease);
-}
-
-/* Разделитель только между соседними вкладками. */
-.tab + .tab {
-  border-left-color: var(--border);
 }
 
 @keyframes tab-in {
@@ -222,14 +216,6 @@ body.tab-dragging {
   color: var(--text);
 }
 
-/* Разделители рядом с активной или наведённой вкладкой скрыты. */
-.tab.is-active,
-.tab.is-active + .tab,
-.tab:hover,
-.tab:hover + .tab {
-  border-left-color: transparent;
-}
-
 .tab.is-active {
   z-index: 1;
   background: var(--chrome-panel);
@@ -260,20 +246,23 @@ body.tab-dragging {
   display: grid;
   place-items: center;
   border-radius: 4px;
-  background: color-mix(in srgb, var(--accent-soft) 72%, transparent);
-  color: var(--tab-muted);
-  font-size: 9px;
+  color: var(--text);
+  font-size: 11px;
   font-weight: 600;
   line-height: 1;
 }
 
-.tab-favicon img {
-  width: 14px;
-  height: 14px;
+.site-favicon {
+  display: block;
   object-fit: contain;
 }
 
-.tab-favicon img.tab-app-icon {
+:root[data-theme="dark"] .site-favicon[data-tone="dark"],
+:root[data-theme="light"] .site-favicon[data-tone="light"] {
+  filter: invert(1) hue-rotate(180deg);
+}
+
+.tab-favicon img {
   width: 16px;
   height: 16px;
 }
@@ -291,17 +280,9 @@ body.tab-dragging {
   background: var(--accent);
 }
 
-/* Вместо полосы загрузки страницы — вращающаяся дуга вокруг метки вкладки. */
-.tab.is-loading .tab-favicon::before {
-  content: "";
-  position: absolute;
-  inset: -3px;
-  border: 1.5px solid transparent;
-  border-top-color: var(--accent);
-  border-right-color: color-mix(in srgb, var(--accent) 45%, transparent);
-  border-radius: 50%;
-  pointer-events: none;
-  animation: spinner-spin 0.75s linear infinite;
+.tab-spinner {
+  color: color-mix(in srgb, var(--accent) 72%, var(--text));
+  animation: spinner-spin 800ms linear infinite;
 }
 
 @keyframes spinner-spin {
@@ -1404,13 +1385,6 @@ body.tab-dragging {
   opacity: 0.25;
 }
 
-.history-favicon {
-  width: 14px;
-  height: 14px;
-  object-fit: contain;
-  border-radius: 2px;
-}
-
 /* ── Страницы в стиле chrome://history и chrome://downloads ───────── */
 
 .chrome-page {
@@ -1467,7 +1441,6 @@ body.tab-dragging {
 }
 
 .chrome-page-action:focus-visible,
-.chrome-history-row:focus-visible,
 .chrome-download-card:focus-within,
 .chrome-search-field:focus-within {
   outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
@@ -1563,7 +1536,6 @@ body.tab-dragging {
   line-height: 1.5;
 }
 
-.chrome-history-day,
 .chrome-download-day {
   display: flex;
   align-items: center;
@@ -1577,46 +1549,137 @@ body.tab-dragging {
   text-transform: uppercase;
 }
 
-.chrome-history-day:first-child,
 .chrome-download-day:first-child {
   border-top: 0;
 }
 
-.chrome-history-row {
-  min-height: 60px;
-  width: 100%;
-  display: grid;
-  grid-template-columns: 32px minmax(0, 1fr) auto;
+.history-header {
+  display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 0 16px;
+  gap: 10px;
+  margin: 6px 0 18px;
+}
+
+.history-header h1 {
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  margin: 0;
+}
+
+.history-total {
+  padding: 3px 8px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.history-clear {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  margin-left: auto;
+  padding: 8px 10px;
+  color: var(--muted);
   border: 0;
-  border-top: 1px solid var(--border);
+  border-radius: 8px;
   background: transparent;
+}
+
+.history-clear:hover,
+.history-clear:focus-visible {
+  background: var(--hover);
   color: var(--text);
-  text-align: left;
+}
+
+.history-search {
+  position: sticky;
+  top: 8px;
+  z-index: 1;
+  height: 42px;
+  padding-right: 7px;
+  border-radius: 12px;
+  box-shadow: none;
+}
+
+.history-search + .chrome-empty-state {
+  border: 0;
+}
+
+.chrome-history-day {
+  display: flex;
+  align-items: center;
+  padding-top: 8px;
+  height: 44px;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.chrome-history-day::after {
+  content: "";
+  height: 1px;
+  flex: 1;
+  background: var(--border);
+}
+
+.chrome-history-row {
+  height: 56px;
+  display: flex;
+  align-items: center;
+  border-radius: 9px;
+  padding-right: 8px;
+  gap: 12px;
 }
 
 .chrome-history-row:hover,
-.chrome-history-row:focus-visible {
+.chrome-history-row:focus-within {
   background: var(--hover);
 }
 
+.history-open {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 0 0 10px;
+  background: transparent;
+  border: 0;
+  text-align: left;
+}
+
+.history-remove {
+  opacity: 0;
+}
+
+.chrome-history-row:hover .history-remove,
+.chrome-history-row:focus-within .history-remove {
+  opacity: 1;
+}
+
 .chrome-history-time {
+  font-variant-numeric: tabular-nums;
   color: var(--faint);
   font-size: 12px;
   white-space: nowrap;
 }
 
 .chrome-history-favicon {
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   display: grid;
   place-items: center;
   overflow: hidden;
-  border-radius: 6px;
-  background: var(--elevated);
-  color: var(--muted);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
 }
 
 .chrome-history-favicon img {
@@ -1779,14 +1842,6 @@ body.tab-dragging {
     gap: 10px;
   }
 
-  .chrome-history-row {
-    grid-template-columns: 32px minmax(0, 1fr);
-  }
-
-  .chrome-history-time {
-    display: none;
-  }
-
   .chrome-download-title-row {
     align-items: flex-start;
     flex-direction: column;
@@ -1860,6 +1915,10 @@ body.tab-dragging {
 
 .confirm-btn.is-danger:hover {
   background: color-mix(in srgb, #d9534f 30%, var(--elevated));
+}
+
+:root[data-theme="light"] .confirm-btn.is-danger {
+  color: #962e2b;
 }
 
 .confirm-btn:focus-visible {
@@ -1964,6 +2023,49 @@ body.tab-dragging {
   height: 1px;
   margin: 4px 6px;
   background: var(--border);
+}
+
+.history-menu {
+  position: relative;
+}
+
+.history-flyout {
+  display: none;
+  position: absolute;
+  top: -4px;
+  right: 100%;
+  padding-right: 8px;
+}
+
+.history-menu:hover .history-flyout,
+.history-menu:focus-within .history-flyout {
+  display: block;
+}
+
+.browser-menu.recent-pages {
+  position: static;
+  width: 288px;
+  max-height: calc(100vh - 160px);
+  overflow: auto;
+}
+
+.recent-pages-heading {
+  padding: 8px 9px 6px;
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.recent-pages .menu-item span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.recent-pages .site-favicon,
+.recent-pages svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
 }
 
 /* ── Командная палитра ────────────────────────────────────────────── */
@@ -2179,6 +2281,10 @@ body.tab-dragging {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .tab-spinner {
+    animation: none;
+  }
+
   *,
   *::before,
   *::after {
