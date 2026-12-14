@@ -24,6 +24,8 @@ namespace Altro.Setup {
                 "Altro Browser", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         [STAThread] static int Main(string[] args) {
+            // Tauri forwards the browser's own arguments after /ARGS.
+            args = args.TakeWhile(arg => !arg.Equals("/ARGS", StringComparison.OrdinalIgnoreCase)).ToArray();
             if (args.Contains("/lang:ru")) Russian = true;
             if (args.Contains("/lang:en")) Russian = false;
             Application.EnableVisualStyles();
@@ -37,7 +39,9 @@ namespace Altro.Setup {
                     if (!first) { Error(T("Another Altro wizard is open.", "Другой мастер Altro уже открыт."), 1618); return 1618; }
                     bool update = args.Contains("/UPDATE", StringComparer.OrdinalIgnoreCase);
                     if (update) Log("Update requested");
-                    using (var form = new Wizard(update)) { Application.Run(form); return form.Result; }
+                    using (var form = new Wizard(update, args.Contains("/P", StringComparer.OrdinalIgnoreCase))) {
+                        Application.Run(form); return form.Result;
+                    }
                 }
             } catch (Exception ex) { Error(ex.Message, ex.HResult); return ex.HResult; }
         }
@@ -54,7 +58,7 @@ namespace Altro.Setup {
         readonly Dictionary<Page,Label> steps = new Dictionary<Page,Label>();
         readonly string license;
         readonly InstalledCopy installed;
-        readonly bool update;
+        readonly bool update, passiveUpdate;
         bool legacy;
         bool machine, menu = true, desktop, startup, associate, defaults, accepted, remove, success, cancelled, busy, asking;
         string folder, resultText;
@@ -66,21 +70,29 @@ namespace Altro.Setup {
         Label status;
         public int Result = 1602;
 
-        public Wizard(bool update) {
+        public Wizard(bool update, bool passive) {
             this.update = update;
             installed = Engine.Detect(); legacy = Engine.LegacyInstalled();
             if (update && (legacy || installed == null || installed.Version >= new Version(Build.Version)))
                 throw new InvalidOperationException(T("No matching, older MSI installation was found.","Не найдена подходящая MSI-установка предыдущей версии."));
             license = ReadLicense();
+            // A bundled license still requires explicit acceptance in the wizard.
+            passiveUpdate = update && passive && license == null;
             if (installed != null) {
                 machine = installed.Machine; menu = installed.Has("Menu"); desktop = installed.Has("Desktop");
                 startup = installed.Has("Startup"); associate = installed.Has("Associations");
                 remove = installed.Version > new Version(Build.Version);
             }
             folder = installed == null ? DefaultFolder() : installed.Folder;
-            pages.Add(Page.Welcome); if (license != null) pages.Add(Page.License);
-            pages.AddRange(new[] { Page.Folder, Page.Options, Page.Install, Page.Finish });
-            Text = T("Altro Browser Setup", "Установка Altro Browser");
+            if (passiveUpdate) {
+                if (!FolderValid() || !File.Exists(Path.Combine(folder, "Altro Browser.exe")))
+                    throw new InvalidOperationException(T("Invalid browser installation folder.", "Не найдена папка установленного браузера."));
+            } else {
+                pages.Add(Page.Welcome); if (license != null) pages.Add(Page.License);
+                pages.AddRange(new[] { Page.Folder, Page.Options });
+            }
+            pages.AddRange(new[] { Page.Install, Page.Finish });
+            Text = passiveUpdate ? T("Updating Altro Browser", "Обновление Altro Browser") : T("Altro Browser Setup", "Установка Altro Browser");
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             Font = new Font("Segoe UI", 10); ForeColor = Ink; BackColor = Paper;
             AutoScaleDimensions = new SizeF(96,96); AutoScaleMode = AutoScaleMode.Dpi;
@@ -113,7 +125,8 @@ namespace Altro.Setup {
             next.Click += delegate { try { Advance(); } catch (Exception ex) { Program.Error(ex.Message, ex.HResult); } };
             cancel.Click += delegate { Close(); };
             AcceptButton = next; CancelButton = cancel; FormClosing += ClosingWizard;
-            ShowPage(Page.Welcome);
+            ShowPage(pages[0]);
+            if (passiveUpdate) Shown += delegate { StartWork(); };
         }
 
         string ReadLicense() {
@@ -151,7 +164,7 @@ namespace Altro.Setup {
                 case Page.License: return T("License","Лицензия");
                 case Page.Folder: return T("Location","Папка");
                 case Page.Options: return T("Options","Параметры");
-                case Page.Install: return remove ? T("Removal","Удаление") : T("Installation","Установка");
+                case Page.Install: return update ? T("Update","Обновление") : remove ? T("Removal","Удаление") : T("Installation","Установка");
                 default: return T("Finish","Завершение");
             }
         }
@@ -165,6 +178,8 @@ namespace Altro.Setup {
                 kv.Value.Font = new Font("Segoe UI",10,kv.Key == p ? FontStyle.Bold : FontStyle.Regular);
             }
             back.Enabled = p != Page.Welcome && p < Page.Install;
+            back.Visible = !passiveUpdate;
+            next.Visible = !passiveUpdate || p == Page.Finish;
             next.Enabled = p != Page.Install; cancel.Enabled = p != Page.Finish;
             next.Text = p == Page.Finish ? T("Finish","Готово") : p == Page.Options ? T("Install","Установить") : T("&Next","&Далее");
             string title = PageName(p);
@@ -256,11 +271,17 @@ namespace Altro.Setup {
             if (page==Page.Options) { StartWork(); return; }
             ShowPage(pages[pages.IndexOf(page)+1]);
         }
-        bool CloseBrowser() {
+        async Task<bool> CloseBrowser() {
+            int retries = passiveUpdate ? 30 : 0;
             while (true) {
                 var running = Process.GetProcessesByName("Altro Browser");
                 if (running.Length == 0) return true;
                 foreach (var process in running) process.Dispose();
+                if (retries-- > 0) {
+                    await Task.Delay(100);
+                    if (IsDisposed) return false;
+                    continue;
+                }
                 if (MessageBox.Show(this,T("Save your work and close all Altro Browser windows, then choose Retry.","Сохраните работу и закройте все окна Altro Browser, затем нажмите «Повторить»."),Text,MessageBoxButtons.RetryCancel,MessageBoxIcon.Information)!=DialogResult.Retry) return false;
             }
         }
@@ -286,12 +307,13 @@ namespace Altro.Setup {
                         Process.Start("https://developer.microsoft.com/microsoft-edge/webview2/#download");
                     return;
                 }
-                if (!CloseBrowser()) return;
+                if (!await CloseBrowser()) return;
                 var current=Engine.Detect();
                 if ((current==null ? null : current.Code)!=(installed==null ? null : installed.Code) || Engine.LegacyInstalled()) { Program.Error(T("The installation changed. Restart this wizard.","Установка изменилась. Откройте мастер заново."),1638); return; }
                 var features=new List<string> { "Core" };
                 if (menu) features.Add("Menu"); if (desktop) features.Add("Desktop"); if (startup) features.Add("Startup"); if (associate) features.Add("Associations");
-                engine=new Engine(); busy=true; ShowPage(Page.Install);
+                engine=new Engine(); busy=true;
+                if (page != Page.Install) ShowPage(Page.Install);
                 engine.Report = (value,step,canCancel) => {
                     decision.Wait();
                     Invoke((Action)delegate {
@@ -320,10 +342,17 @@ namespace Altro.Setup {
                         Program.Log("Restart requested: " + copy.Version + ", PID " + child.Id);
                 }
                 ShowPage(Page.Finish);
+                if (passiveUpdate && rc == 0) Close();
                 if (success && !remove && defaults && associate) Process.Start("ms-settings:defaultapps");
             } catch (Exception ex) {
                 busy=false; Program.Error(ex.Message,ex.HResult);
                 if (page==Page.Install) { success=false; Result=ex.HResult; resultText=ex.Message + "\n" + Program.LogFile; ShowPage(Page.Finish); }
+            } finally {
+                // A failed prerequisite or a cancelled retry must not leave a progress-only window open.
+                if (passiveUpdate && !IsDisposed && page == Page.Install && !busy) {
+                    page = Page.Finish;
+                    Close();
+                }
             }
         }
         void ClosingWizard(object sender, FormClosingEventArgs e) {

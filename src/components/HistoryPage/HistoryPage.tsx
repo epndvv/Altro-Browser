@@ -2,6 +2,7 @@ import { useMemo, useState } from "preact/hooks";
 import type { HistoryEntry } from "../../ipc/bridge";
 import { clearHistory, favicons, history, navigate } from "../../store/app";
 import { faviconKeyOf, hostOf } from "../../utils/downloads";
+import { dayLabel } from "../../utils/dates";
 import { useVirtualWindow } from "../../utils/virtualList";
 import { Icon } from "../ui/Icon";
 
@@ -13,20 +14,7 @@ type HistoryRow =
   | { type: "day"; key: string; label: string }
   | { type: "entry"; key: string; item: HistoryEntry };
 
-function dayLabel(timestamp: number): string {
-  return new Date(timestamp * 1000).toLocaleDateString("ru-RU", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  });
-}
-
-function timeLabel(timestamp: number): string {
-  return new Date(timestamp * 1000).toLocaleTimeString("ru-RU", {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
+const historyTime = new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" });
 
 function resultLabel(count: number, total: number, filtered: boolean): string {
   if (!filtered) return `${total} записей`;
@@ -47,7 +35,6 @@ export function HistoryPage() {
             item.url.toLowerCase().includes(needle) ||
             hostOf(item.url).toLowerCase().includes(needle),
         )
-        .slice()
         .reverse(),
     [needle, history.value],
   );
@@ -155,7 +142,7 @@ export function HistoryPage() {
                     <strong>{item.title || hostOf(item.url)}</strong>
                     <small>{hostOf(item.url)}</small>
                   </span>
-                  <time class="chrome-history-time">{timeLabel(item.visitedAt)}</time>
+                  <time class="chrome-history-time">{historyTime.format(item.visitedAt * 1000)}</time>
                 </button>
               );
             })}

@@ -67,6 +67,7 @@ cmd /c npm run tauri build
 
 ```bash
 npm run build
+node scripts/qa-state.mjs
 cargo test --manifest-path src-tauri/Cargo.toml --lib
 ```
 
@@ -79,34 +80,31 @@ cargo test --manifest-path src-tauri/Cargo.toml --lib
 %USERPROFILE%\.tauri\altro.key.pub
 ```
 
-Приватный ключ **никогда** не коммитится (см. `.gitignore`). Для локальной сборки подписанных артефактов задайте переменные окружения:
+Приватный ключ **никогда** не коммитится (см. `.gitignore`). Для выпуска на Windows x64 установите зависимости [мастера MSI](installer/windows/README.md) и увеличьте версию в `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` и `src-tauri/Cargo.lock`.
 
 ```powershell
-$env:TAURI_SIGNING_PRIVATE_KEY = Get-Content "$env:USERPROFILE\.tauri\altro.key" -Raw
-$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ""
-node node_modules/@tauri-apps/cli/tauri.js build --config src-tauri/release.conf.json --bundles nsis
+npm.cmd ci
+npm.cmd run release:windows
 ```
 
-Если ключ потерян, обновления перестанут устанавливаться у пользователей: старые сборки доверяют только прежнему публичному ключу.
+Команда собирает оба канала, подписывает итоговые EXE с номером версии, формирует `latest.json` и проверяет оба пакета модулем обновления Altro. Проверка также требует отклонить изменённый пакет, подмену версии и отсутствие нужного канала. Готовые файлы лежат в `src-tauri/target/updates/v<версия>/`. Обычные сборки для разработки ключа не требуют.
+
+Ключ читается из стандартного пути выше. Поддерживаются `TAURI_SIGNING_PRIVATE_KEY_PATH` или содержимое ключа в `TAURI_SIGNING_PRIVATE_KEY`. Для зашифрованного ключа передайте `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` через защищённое окружение. Храните резервную копию ключа отдельно. Установленные сборки доверяют только прежнему публичному ключу. Подпись обновления Tauri и подпись издателя Windows (Authenticode) проверяются отдельно.
 
 ### GitHub Release
 
-Workflow `.github/workflows/release.yml` собирает черновик релиза при пуше тега `v*`, совпадающего с версией приложения. В `latest.json` у каналов отдельные записи `windows-x86_64-nsis` и `windows-x86_64-wizard`, каждая со своим URL и подписью, привязанной к версии. Настройте секреты до отправки тега. Локальная обычная сборка не требует ключа.
+Для локальной подписи создайте тег `v<версия>` на проверенном коммите. Загрузите в один черновик GitHub Release все пять файлов из каталога этой версии без переименования. Это `AltroSetup.exe` для MSI, `AltroBrowser_<версия>_x64-setup.exe` для NSIS, обе подписи `.sig` и `latest.json`. Опубликуйте релиз как Latest. Подписи и пакеты из разных сборок несовместимы.
 
-1. В настройках репозитория добавьте секреты:
-   - `TAURI_SIGNING_PRIVATE_KEY` — содержимое `%USERPROFILE%\.tauri\altro.key`;
-   - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` — пароль ключа (пустая строка, если ключ без пароля).
-   - `GITHUB_TOKEN` выдаётся Actions автоматически.
+Для автоматического выпуска через `.github/workflows/release.yml` настройте секрет Actions `TAURI_SIGNING_PRIVATE_KEY` и, если нужен пароль, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Тогда отправка тега `v<версия>` запускает сборку, проверку, загрузку в черновик и публикацию. Без секрета Actions оставляет публикацию локальному подписанту.
 
-2. Для нового релиза создайте и отправьте тег `v<версия>` на проверенном коммите. Workflow публикует черновик после загрузки обоих пакетов и обновлённого `latest.json`.
+```powershell
+# Проверить уже собранные файлы локально
+npm.cmd run release:windows -- verify
+# После публикации сверить оба пакета с GitHub без установки
+npm.cmd run release:windows -- verify-live
+```
 
-3. Адрес обновлений в `src-tauri/tauri.conf.json` указывает на текущий репозиторий:
-
-   ```text
-   https://github.com/epndvv/Altro-Browser/releases/latest/download/latest.json
-   ```
-
-   Если репозиторий будет переименован, обновите этот URL. Уже установленные версии продолжают обращаться к адресу, встроенному при их сборке.
+Браузер читает [latest.json](https://github.com/epndvv/Altro-Browser/releases/latest/download/latest.json) по адресу, встроенному при сборке. Канал `windows-x86_64-wizard` предназначен для MSI, `windows-x86_64-nsis` для NSIS. В **Настройки → Обновления** можно запустить проверку вручную. После проверки подписи кнопка **Установить и перезапустить** сохраняет обычные вкладки и запускает обновление. Для системной установки Windows может запросить права администратора.
 
 ### Диагностика на Windows
 

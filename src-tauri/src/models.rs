@@ -16,6 +16,13 @@ pub struct BrowserSnapshot {
     pub favicons: HashMap<String, String>,
 }
 
+/// Частые события загрузок обходятся без истории и кэша иконок.
+#[derive(Clone, Serialize)]
+pub struct DownloadSnapshot {
+    pub sequence: u64,
+    pub downloads: Vec<DownloadEntry>,
+}
+
 /// То, что хром-WebView знает о вкладке.
 /// Настоящие WebView-хендлы живут только в Rust.
 #[derive(Debug, Clone, Serialize)]
@@ -25,7 +32,6 @@ pub struct TabMeta {
     pub title: String,
     pub url: String,
     pub loading: bool,
-    pub progress: f32,
     /// Иконка сайта из WebView2 в виде data: URL. `None` — пока не получена.
     pub favicon: Option<String>,
     /// Доступность кнопок «назад»/«вперёд» приходит из журнала в Rust.
@@ -122,6 +128,13 @@ pub struct DownloadEntry {
     pub finished_at: Option<u64>,
 }
 
+impl DownloadEntry {
+    pub fn controllable(&self) -> bool {
+        matches!(self.state.as_str(), "active" | "paused")
+            || (self.state == "failed" && self.can_resume)
+    }
+}
+
 impl TabMeta {
     pub fn new_tab(id: String) -> Self {
         Self {
@@ -129,7 +142,6 @@ impl TabMeta {
             title: "Новая вкладка".into(),
             url: "altro://newtab".into(),
             loading: false,
-            progress: 0.0,
             favicon: None,
             can_back: false,
             can_forward: false,

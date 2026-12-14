@@ -1,7 +1,7 @@
 import type { Suggestion } from "../ipc/bridge";
 
 /** Адрес в том виде, в котором его удобно дописывать: без схемы и хвостового слэша. */
-export function displayTarget(url: string): string {
+function displayTarget(url: string): string {
   if (url.startsWith("altro://")) return url;
   try {
     const parsed = new URL(url);

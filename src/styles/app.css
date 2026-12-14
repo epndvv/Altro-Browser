@@ -1002,56 +1002,6 @@ body.tab-dragging {
   opacity: 0.45;
 }
 
-.entry-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.entry-mark {
-  position: relative;
-  flex: 0 0 auto;
-  width: 22px;
-  height: 22px;
-  display: grid;
-  place-items: center;
-  border-radius: 6px;
-  background: var(--accent-soft);
-  color: var(--muted);
-}
-
-.entry-text {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-  flex: 1 1 auto;
-}
-
-.entry-text strong,
-.entry-text small {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.entry-text strong {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text);
-}
-
-.entry-text small {
-  color: var(--faint);
-  font-size: 10.5px;
-}
-
-.entry time {
-  flex: 0 0 auto;
-  color: var(--faint);
-  font-size: 10px;
-}
-
 /* ── Внутренние страницы: история и настройки ────────────────────── */
 
 .internal-page {
@@ -1084,80 +1034,6 @@ body.tab-dragging {
   font-size: 21px;
   font-weight: 600;
   letter-spacing: -0.01em;
-}
-
-.internal-search {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 40px;
-  padding: 0 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface);
-  color: var(--faint);
-}
-
-.internal-search:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-}
-
-.internal-search input {
-  flex: 1 1 auto;
-  min-width: 0;
-  color: var(--text);
-  font-size: 13px;
-  background: transparent;
-}
-
-.internal-search input::placeholder {
-  color: var(--faint);
-}
-
-.empty-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  padding: 56px 0;
-  color: var(--faint);
-}
-
-.empty-state p {
-  margin: 0;
-  font-size: 12px;
-}
-
-.history-day {
-  margin: 20px 0 8px;
-  color: var(--faint);
-  font-size: 11px;
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.history-item {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text);
-  text-align: left;
-}
-
-.history-item:hover {
-  background: var(--hover);
-}
-
-.history-item time {
-  color: var(--faint);
-  font-size: 10.5px;
 }
 
 .settings-section {
@@ -1434,8 +1310,7 @@ body.tab-dragging {
 }
 
 /* Завершённая загрузка: заметная галочка, жирный статус и кнопки. */
-.download-mark.is-completed,
-.entry-mark.is-completed {
+.download-mark.is-completed {
   background: var(--accent-soft);
   color: var(--accent);
 }
@@ -1446,15 +1321,12 @@ body.tab-dragging {
 }
 
 .download-mark.is-failed,
-.download-mark.is-cancelled,
-.entry-mark.is-failed,
-.entry-mark.is-cancelled {
+.download-mark.is-cancelled {
   background: color-mix(in srgb, var(--muted) 18%, transparent);
   color: var(--muted);
 }
 
-.download-mark.is-paused,
-.entry-mark.is-paused {
+.download-mark.is-paused {
   background: color-mix(in srgb, var(--muted) 14%, transparent);
   color: var(--muted);
 }
@@ -2015,34 +1887,6 @@ body.tab-dragging {
   color: var(--text);
 }
 
-.downloads-page-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.download-page-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 9px 8px;
-  border-radius: 8px;
-}
-
-.download-page-row:hover {
-  background: var(--hover);
-}
-
-.download-page-row .entry-text {
-  gap: 3px;
-}
-
-.download-page-row time {
-  flex: 0 0 auto;
-  color: var(--faint);
-  font-size: 10.5px;
-}
-
 .download-path {
   display: block;
   max-width: 460px;
@@ -2235,8 +2079,6 @@ body.tab-dragging {
 
 /* Фокус с клавиатуры — мягкий фон, без ярких колец. */
 .text-btn:focus-visible,
-.entry:focus-visible,
-.history-item:focus-visible,
 .menu-item:focus-visible,
 .window-control:focus-visible,
 .download-remove:focus-visible,

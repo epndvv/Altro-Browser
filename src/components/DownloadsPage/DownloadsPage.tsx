@@ -5,6 +5,7 @@ import {
 } from "../../store/app";
 import { useMemo, useState } from "preact/hooks";
 import { hostOf, statusOf, timeOf } from "../../utils/downloads";
+import { dayLabel } from "../../utils/dates";
 import { useVirtualWindow } from "../../utils/virtualList";
 import { DownloadActions } from "../ui/DownloadActions";
 import { DownloadProgress } from "../ui/DownloadProgress";
@@ -17,14 +18,6 @@ const VIRTUALIZE_AFTER = 240;
 type DownloadRow =
   | { type: "day"; key: string; label: string }
   | { type: "entry"; key: string; item: (typeof downloads.value)[number] };
-
-function dayLabel(timestamp: number): string {
-  return new Date(timestamp * 1000).toLocaleDateString("ru-RU", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  });
-}
 
 function stateIcon(state: string): IconName {
   if (state === "completed") return "check";
@@ -46,7 +39,6 @@ export function DownloadsPage() {
             item.url.toLowerCase().includes(needle) ||
             hostOf(item.url).toLowerCase().includes(needle),
         )
-        .slice()
         .reverse(),
     [needle, downloads.value],
   );

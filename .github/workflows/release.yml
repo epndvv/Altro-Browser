@@ -6,73 +6,61 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  signing:
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.key.outputs.enabled }}
+    steps:
+      - id: key
+        name: Select local or Actions signing
+        env:
+          HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+        run: |
+          echo "enabled=$HAS_KEY" >> "$GITHUB_OUTPUT"
+          if [ "$HAS_KEY" != "true" ]; then
+            echo "::notice::Local signing. Publish the verified files from npm run release:windows."
+          fi
+
   release:
-    runs-on: windows-latest
+    needs: signing
+    if: needs.signing.outputs.enabled == 'true'
+    runs-on: windows-2025
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
-
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
-
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Rust build
-        uses: swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
         with:
           workspaces: "./src-tauri -> target"
-
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - name: Check release version
-        shell: pwsh
-        run: |
-          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
-          if ("v$version" -cne $env:GITHUB_REF_NAME) { throw 'Tag and browser version differ' }
-
-      - name: Build signed NSIS release draft
-        uses: tauri-apps/tauri-action@v0
+      - run: npm ci
+      - name: Build NSIS and MSI wizard
+        run: npm run release:windows -- build
+      - name: Sign both packages and test with the browser updater
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        with:
-          tagName: ${{ github.ref_name }}
-          releaseName: "Altro Browser ${{ github.ref_name }}"
-          releaseBody: "Windows x64. Обновление устанавливается после проверки подписи и подтверждения пользователя."
-          releaseDraft: true
-          prerelease: false
-          includeUpdaterJson: true
-          args: --config src-tauri/release.conf.json --bundles nsis --target x86_64-pc-windows-msvc
-
-      - name: Add signed MSI wizard and validate both channels before publishing
+        run: node scripts/release-windows.mjs sign
+      - name: Publish the verified release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          $ErrorActionPreference = 'Stop'
-          ./installer/windows/build.ps1
-          $version = $env:GITHUB_REF_NAME.Substring(1)
-          $setup = 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/wizard/AltroSetup.exe'
-          node node_modules/@tauri-apps/cli/tauri.js signer sign --app-version $version $setup
-          if ($LASTEXITCODE) { throw 'Wizard signature failed' }
-          gh release download $env:GITHUB_REF_NAME -p latest.json
-          if ($LASTEXITCODE) { throw 'Missing NSIS manifest' }
-          $feed = Get-Content latest.json -Raw | ConvertFrom-Json -AsHashtable
-          $nsis = $feed.platforms['windows-x86_64-nsis'] ?? $feed.platforms['windows-x86_64']
-          if ($feed.version.TrimStart('v') -ne $version -or !$nsis.signature -or $nsis.url -notmatch '^https://.+x64-setup\.exe$') { throw 'Invalid NSIS entry' }
-          $feed.platforms['windows-x86_64-nsis'] = $nsis
-          $feed.platforms['windows-x86_64-wizard'] = @{url="https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:GITHUB_REF_NAME/AltroSetup.exe";signature=(Get-Content "$setup.sig" -Raw).Trim()}
-          $feed | ConvertTo-Json -Depth 10 | Set-Content latest.json -Encoding utf8NoBOM
-          gh release upload $env:GITHUB_REF_NAME $setup "$setup.sig" latest.json --clobber
-          if ($LASTEXITCODE) { throw 'Incomplete release' }
-          gh release edit $env:GITHUB_REF_NAME --draft=false --latest
+          $tag = $env:GITHUB_REF_NAME
+          $files = (Get-ChildItem -LiteralPath "src-tauri/target/updates/$tag" -File).FullName
+          if ($files.Count -ne 5) { throw 'Expected two packages, two signatures and latest.json' }
+          gh release create $tag @files --verify-tag --draft --title "Altro Browser $tag" --notes "Windows x64. В браузере откройте «Настройки» → «Обновления» и выберите «Установить и перезапустить»."
+          if ($LASTEXITCODE) { throw 'Release upload failed' }
+          gh release edit $tag --draft=false --latest
           if ($LASTEXITCODE) { throw 'Publication failed' }
+      - name: Check both public downloads with Tauri
+        run: npm run release:windows -- verify-live

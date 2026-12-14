@@ -41,45 +41,11 @@ try {
     if ($Wizard) {
         (Get-Content "$source\Setup.cs" -Raw -Encoding UTF8).Replace('Altro Browser','Altro Wizard QA').Replace('AltroBrowser.Setup.08B3C406',"AltroQA.Setup.$id") | Set-Content "$temp\Setup.cs" -Encoding UTF8
         Tool $csc @('/nologo','/target:winexe','/platform:x64','/codepage:65001',"/out:$temp\Wizard.exe",'/r:System.Windows.Forms.dll','/r:System.Drawing.dll',"/resource:$temp\2.0.0.msi,AltroBrowser.msi","/resource:$root\app-icon-128.png,logo.png","$temp\Build.cs","$temp\Engine.cs","$temp\Setup.cs")
-        Add-Type @'
-using System;
-using System.Text;
-using System.Runtime.InteropServices;
-public static class WizardButtons {
-    delegate bool Visit(IntPtr hwnd, IntPtr param);
-    [DllImport("user32")] static extern bool EnumChildWindows(IntPtr parent, Visit visit, IntPtr param);
-    [DllImport("user32", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd,StringBuilder s,int n);
-    [DllImport("user32", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd,StringBuilder s,int n);
-    [DllImport("user32")] static extern bool IsWindowEnabled(IntPtr hwnd);
-    [DllImport("user32")] static extern bool IsWindowVisible(IntPtr hwnd);
-    [DllImport("user32")] static extern bool PostMessage(IntPtr hwnd,uint msg,IntPtr wp,IntPtr lp);
-    public static bool Click(IntPtr form,string caption) {
-        bool clicked=false;
-        EnumChildWindows(form,delegate(IntPtr hwnd,IntPtr unused) {
-            var s=new StringBuilder(128); GetClassName(hwnd,s,s.Capacity);
-            if (s.ToString().IndexOf("BUTTON",StringComparison.OrdinalIgnoreCase)<0) return true;
-            GetWindowText(hwnd,s,s.Capacity);
-            if (s.ToString().Replace("&","")==caption && IsWindowEnabled(hwnd) && IsWindowVisible(hwnd))
-                clicked=PostMessage(hwnd,0xF5,IntPtr.Zero,IntPtr.Zero); // BM_CLICK on this wizard only
-            return !clicked;
-        },IntPtr.Zero);
-        return clicked;
-    }
-}
-'@
-        $p=Start-Process "$temp\Wizard.exe" -ArgumentList '/UPDATE /lang:en' -PassThru
+        # Match Tauri's passive EXE command line. No wizard buttons may be required.
+        $p=Start-Process -FilePath "$temp\Wizard.exe" -ArgumentList '/P /UPDATE /R /ARGS' -WindowStyle Hidden -PassThru
         try {
-            foreach ($caption in 'Next','Next','Install','Finish') {
-                $deadline=[DateTime]::UtcNow.AddSeconds(35)
-                do {
-                    $p.Refresh(); if ($p.HasExited) {throw "Wizard exited early: $($p.ExitCode)"}
-                    $clicked=$p.MainWindowHandle -ne 0 -and [WizardButtons]::Click($p.MainWindowHandle,$caption)
-                    if (!$clicked) {Start-Sleep -Milliseconds 150}
-                } until ($clicked -or [DateTime]::UtcNow -gt $deadline)
-                if (!$clicked) {throw "Wizard did not offer $caption"}
-                Start-Sleep -Milliseconds 250
-            }
-            if (!$p.WaitForExit(5000) -or $p.ExitCode -ne 0) {throw "Wizard did not finish: $($p.ExitCode)"}
+            if (!$p.WaitForExit(60000)) {throw 'Passive update did not finish without interaction'}
+            if ($p.ExitCode -ne 0) {throw "Passive update failed: $($p.ExitCode)"}
             $deadline=[DateTime]::UtcNow.AddSeconds(15)
             while (!(Test-Path "$temp\launched.txt") -and [DateTime]::UtcNow -lt $deadline) {Start-Sleep -Milliseconds 100}
             if (!(Test-Path "$temp\launched.txt") -or (Get-Content "$temp\launched.txt") -ne '2.0.0') {throw 'Wizard did not launch the upgraded payload'}
@@ -92,7 +58,7 @@ public static class WizardButtons {
 } finally {
     foreach ($product in @($oldCode,$code) | Where-Object { $_ } | Select-Object -Unique) {
         $arp = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$product"
-        if (Test-Path $arp) { Start-Process msiexec.exe -ArgumentList @('/x',$product,'/qn','REBOOT=ReallySuppress') -Wait }
+        if (Test-Path $arp) { Start-Process msiexec.exe -WindowStyle Hidden -ArgumentList @('/x',$product,'/qn','REBOOT=ReallySuppress') -Wait }
     }
     $parent = Split-Path $folder
     if ([IO.Directory]::Exists($parent) -and ![IO.Directory]::EnumerateFileSystemEntries($parent).GetEnumerator().MoveNext()) { [IO.Directory]::Delete($parent) }

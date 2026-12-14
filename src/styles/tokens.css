@@ -15,13 +15,11 @@
   --faint: #959ca6;
   --accent: #7d96ad;
   --accent-soft: rgba(125, 150, 173, 0.16);
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.24);
   --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.42);
 
   /* 40px tab strip + 44px toolbar. Должно совпадать с CHROME_H в Rust. */
   --chrome-h: 84px;
   --radius-sm: 8px;
-  --radius-md: 10px;
   --radius-lg: 12px;
   --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-mono: "Cascadia Mono", Consolas, monospace;
@@ -46,7 +44,6 @@
     --faint: #626b76;
     --accent: #5f7891;
     --accent-soft: rgba(95, 120, 145, 0.12);
-    --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.05);
     --shadow-lg: 0 10px 24px rgba(16, 24, 40, 0.1);
   }
 }
@@ -67,6 +64,5 @@
   --faint: #626b76;
   --accent: #5f7891;
   --accent-soft: rgba(95, 120, 145, 0.12);
-  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.06);
   --shadow-lg: 0 10px 24px rgba(16, 24, 40, 0.1);
 }

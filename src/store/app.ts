@@ -1,8 +1,5 @@
 import { computed, signal } from "@preact/signals";
-import { ipc, type BookmarkInput, type BrowserSnapshot, type TabMeta } from "../ipc/bridge";
-
-/** Общий помощник копирования: Clipboard API с fallback на textarea (utils/dom.ts). */
-export { copyText } from "../utils/dom";
+import { ipc, type BookmarkInput, type BrowserSnapshot, type BrowserUpdate, type TabMeta } from "../ipc/bridge";
 
 type Theme = "dark" | "light";
 
@@ -28,6 +25,9 @@ export const canForward = computed(() => activeTab.value?.canForward ?? false);
 export const history = computed(() => browser.value.history);
 export const bookmarks = computed(() => browser.value.bookmarks);
 export const downloads = computed(() => browser.value.downloads);
+export const activeDownloadCount = computed(() =>
+  downloads.value.reduce((count, item) => count + Number(item.state === "active"), 0),
+);
 /** Общий кэш иконок по домену — им пользуется история. */
 export const favicons = computed(() => browser.value.favicons ?? {});
 export const activeBookmarked = computed(() => {
@@ -42,7 +42,7 @@ export const downloadsOpen = signal(false);
 export const suggestOpen = signal(false);
 export const theme = signal<Theme>(readTheme());
 
-export interface TabMenuState {
+interface TabMenuState {
   tabId: string;
   /** Координаты относительно окна, уже с учётом границ. */
   x: number;
@@ -51,7 +51,7 @@ export interface TabMenuState {
 
 export const tabMenu = signal<TabMenuState | null>(null);
 /** Закрытые вкладки живут только в памяти и нужны для Ctrl+Shift+T. */
-export const closedTabs = signal<TabMeta[]>([]);
+export const closedTabs = signal<Pick<TabMeta, "url" | "pinned">[]>([]);
 
 function readTheme(): Theme {
   try {
@@ -66,38 +66,36 @@ function readTheme(): Theme {
   return window.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark";
 }
 
-function sameValue(a: unknown, b: unknown): boolean {
+function sameRecord(a: object, b: object): boolean {
   if (a === b) return true;
-  if (typeof a !== "object" || a === null || typeof b !== "object" || b === null) return false;
-
   const left = a as Record<string, unknown>;
   const right = b as Record<string, unknown>;
-  const leftKeys = Object.keys(left);
-  const rightKeys = Object.keys(right);
-  if (leftKeys.length !== rightKeys.length) return false;
-  return leftKeys.every((key) => left[key] === right[key]);
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length &&
+    keys.every((key) => Object.hasOwn(right, key) && left[key] === right[key]);
 }
 
 function reuseItems<T extends StoredItem>(previous: T[], next: T[]): T[] {
-  if (previous.length === 0 || next.length === 0) return next;
+  if (previous === next || (!previous.length && !next.length)) return previous;
+  if (!previous.length || !next.length) return next;
 
-  const previousById = new Map(previous.map((item) => [item.id, item]));
-  let changed = previous.length !== next.length;
-  const merged = next.map((item) => {
-    const old = previousById.get(item.id);
-    if (old && sameValue(old, item)) return old;
-    changed = true;
-    return item;
-  });
-
-  if (!changed && previous.every((item, index) => item === merged[index])) return previous;
-  return merged;
-}
-
-function sameRecord(a: Record<string, string>, b: Record<string, string>): boolean {
-  const aKeys = Object.keys(a);
-  const bKeys = Object.keys(b);
-  return aKeys.length === bKeys.length && aKeys.every((key) => a[key] === b[key]);
+  // При неизменном порядке обходится без индекса по id и копии массива.
+  let byId: Map<string, T> | undefined;
+  let merged: T[] | undefined;
+  for (let i = 0; i < next.length; i++) {
+    const item = next[i];
+    let old: T | undefined = previous[i];
+    if (old && old.id !== item.id) {
+      byId ??= new Map(previous.map((entry) => [entry.id, entry]));
+      old = byId.get(item.id);
+    }
+    const value = old && sameRecord(old, item) ? old : item;
+    if (value !== previous[i]) {
+      merged ??= previous.slice(0, next.length);
+      merged[i] = value;
+    }
+  }
+  return merged ?? (previous.length === next.length ? previous : previous.slice(0, next.length));
 }
 
 export function applyTheme(next: Theme) {
@@ -114,23 +112,52 @@ export function toggleTheme() {
   applyTheme(theme.value === "dark" ? "light" : "dark");
 }
 
-export function applySnapshot(next: BrowserSnapshot) {
-  if ((next.sequence ?? 0) < (browser.value.sequence ?? 0)) return;
-  const removed = browser.value.tabs.filter(
-    (tab) => !tab.private && !next.tabs.some((item) => item.id === tab.id),
-  );
-  if (removed.length > 0) {
-    closedTabs.value = [...closedTabs.value, ...removed].slice(-50);
+// Событие прогресса может обогнать ответ команды. У вкладок и загрузок
+// отдельные номера последних изменений, чтобы ни одна часть не откатилась.
+let downloadsSequence = 0;
+
+export function applySnapshot(next: BrowserUpdate) {
+  const previous = browser.peek();
+  const sequence = next.sequence ?? 0;
+  if (sequence < (previous.sequence ?? 0)) return;
+
+  let currentDownloads = previous.downloads;
+  if (sequence >= downloadsSequence) {
+    downloadsSequence = sequence;
+    currentDownloads = reuseItems(previous.downloads, next.downloads);
+    // Новые загрузки добавляются в конец, при обычном прогрессе список id не нужен.
+    if (currentDownloads.at(-1)?.id !== previous.downloads.at(-1)?.id) {
+      const known = new Set(previous.downloads.map((item) => item.id));
+      if (currentDownloads.some((item) => item.state === "active" && !known.has(item.id))) {
+        menuOpen.value = false;
+        paletteOpen.value = false;
+        tabMenu.value = null;
+        downloadsOpen.value = true;
+      }
+    }
   }
-  const previous = browser.value;
-  const favicons = next.favicons ?? {};
+  if (!("tabs" in next)) {
+    if (currentDownloads !== previous.downloads) {
+      browser.value = { ...previous, downloads: currentDownloads };
+    }
+    return;
+  }
+
+  const nextTabs = reuseItems(previous.tabs, next.tabs);
+  if (nextTabs !== previous.tabs) {
+    const ids = new Set(nextTabs.map((tab) => tab.id));
+    const removed = previous.tabs
+      .filter((tab) => !tab.private && !ids.has(tab.id))
+      .map(({ url, pinned }) => ({ url, pinned }));
+    if (removed.length) closedTabs.value = [...closedTabs.value, ...removed].slice(-50);
+  }
   browser.value = {
     ...next,
-    tabs: reuseItems(previous.tabs, next.tabs ?? []),
-    history: reuseItems(previous.history, next.history ?? []),
-    bookmarks: reuseItems(previous.bookmarks, next.bookmarks ?? []),
-    downloads: reuseItems(previous.downloads, next.downloads ?? []),
-    favicons: sameRecord(previous.favicons, favicons) ? previous.favicons : favicons,
+    tabs: nextTabs,
+    history: reuseItems(previous.history, next.history),
+    bookmarks: reuseItems(previous.bookmarks, next.bookmarks),
+    downloads: currentDownloads,
+    favicons: sameRecord(previous.favicons, next.favicons) ? previous.favicons : next.favicons,
   };
 }
 
@@ -154,11 +181,6 @@ export function addTab(privateTab = false, fromPage = false): Promise<void> {
   });
 }
 
-/** Приватная вкладка не пишется в сессию и не оставляет историю. */
-export async function addPrivateTab(): Promise<void> {
-  await addTab(true);
-}
-
 export async function closeTab(id: string, force = false): Promise<void> {
   let next = force ? await ipc.tabCloseForced(id) : await ipc.tabClose(id);
   if (next.tabs.length === 0) next = await ipc.tabNew();
@@ -177,16 +199,6 @@ export async function closeOtherTabs(id: string): Promise<void> {
 
 export async function closeTabsToRight(id: string): Promise<void> {
   applySnapshot(await ipc.tabCloseRight(id));
-}
-
-export async function duplicateTab(tab: TabMeta): Promise<void> {
-  const created = await ipc.tabNew(tab.private);
-  const id = created.activeTabId;
-  if (!id) {
-    applySnapshot(created);
-    return;
-  }
-  applySnapshot(await ipc.navTo(id, tab.url));
 }
 
 export async function reopenClosedTab(): Promise<void> {
@@ -338,8 +350,8 @@ export async function removeBookmark(id: string): Promise<void> {
 }
 
 /** Открывает страницу в отдельной вкладке — так ведут себя внутренние страницы Chrome. */
-export async function openInNewTab(url: string): Promise<void> {
-  const created = await ipc.tabNew();
+export async function openInNewTab(url: string, privateTab = false): Promise<void> {
+  const created = await ipc.tabNew(privateTab);
   const id = created.activeTabId;
   if (!id) {
     applySnapshot(created);

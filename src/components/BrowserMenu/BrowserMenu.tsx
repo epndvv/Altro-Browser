@@ -1,5 +1,4 @@
 import {
-  addPrivateTab,
   addTab,
   clearHistory,
   menuOpen,
@@ -28,7 +27,7 @@ export function BrowserMenu() {
       label: "Приватная вкладка",
       hint: "Ctrl+Shift+N",
       icon: "moon",
-      run: () => void addPrivateTab(),
+      run: () => void addTab(true),
     },
     {
       id: "history",

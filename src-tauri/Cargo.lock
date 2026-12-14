@@ -34,14 +34,13 @@ dependencies = [
 
 [[package]]
 name = "altro"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "base64 0.23.1",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
- "tauri-plugin-process",
  "tauri-plugin-updater",
  "webview2-com",
  "windows",
@@ -3508,16 +3507,6 @@ dependencies = [
  "serde_json",
  "tauri-utils",
  "walkdir",
-]
-
-[[package]]
-name = "tauri-plugin-process"
-version = "2.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "74ae3d8549ae564c0397377373e262f340908eb23a5b9fbe03f2a00007dc0038"
-dependencies = [
- "tauri",
- "tauri-plugin",
 ]
 
 [[package]]

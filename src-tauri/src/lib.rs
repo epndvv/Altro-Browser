@@ -21,7 +21,6 @@ use tauri::{
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_process::init())
         .manage(AppState::new())
         .setup(|app| {
             let state = app.state::<AppState>();
@@ -58,11 +57,7 @@ pub fn run() {
 
             webview_tweaks::disable_browser_accelerators(&chrome);
             webview_tweaks::configure_context_menus(&chrome, None);
-            webview_tweaks::track_download_progress(
-                &chrome,
-                state.inner().clone(),
-                app.handle().clone(),
-            );
+            webview_tweaks::track_download_progress(&chrome, state.inner().clone());
             state.attach(window, chrome)?;
             // Сначала возвращаем вкладки из сессии, и только затем хром просит снимок.
             state.restore_session(app.handle().clone())?;

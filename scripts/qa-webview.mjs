@@ -49,6 +49,19 @@ async function chrome() {
 const c = await chrome();
 const run = c.evaluate;
 const snapshot = () => run(`window.__TAURI_INTERNALS__.invoke('snapshot')`);
+// Command replies are consumed by the caller. Exercise the real UI for checks
+// that also depend on a page or error being rendered in chrome.
+async function submitAddress(input) {
+  await run(`(() => {
+    const field = document.querySelector('#omnibox');
+    field.focus();
+    field.value = ${JSON.stringify(input)};
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await run(`document.querySelector('#omnibox').dispatchEvent(new KeyboardEvent('keydown', {
+    key: 'Enter', code: 'Enter', bubbles: true, cancelable: true
+  }))`);
+}
 const mode = process.argv[2];
 try {
   if (mode === 'install') {
@@ -118,7 +131,7 @@ try {
     try {console.log(await p.evaluate('devicePixelRatio'));} finally {p.close();}
   } else if (mode === 'settings' || mode === 'page') {
     const input = mode === 'settings' ? 'altro://settings' : 'http://altro-qa.test:38943/page?native';
-    await run(`window.__TAURI_INTERNALS__.invoke('nav_to',${JSON.stringify({id:(await snapshot()).activeTabId,input})})`);
+    await submitAddress(input);
     if (mode === 'page') {
       const target = await until(async()=> (await targets()).find(t=>t.url===input));
       const page = await connect(target);
@@ -139,7 +152,7 @@ try {
   } else if (mode === 'failures') {
     const id = (await snapshot()).activeTabId;
     const nav = input => run(`window.__TAURI_INTERNALS__.invoke('nav_to',${JSON.stringify({id,input})})`);
-    await nav('http://127.0.0.1:38943/');
+    await submitAddress('http://127.0.0.1:38943/');
     await until(()=>run(`document.querySelector('[role="alert"] button')?.textContent==='Повторить'`));
     await run(`document.querySelector('[role="alert"] button').click()`);
     assert.ok((await snapshot()).tabs.find(t=>t.id===id).loadError);

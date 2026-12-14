@@ -3,7 +3,6 @@ import { ipc } from "../../ipc/bridge";
 import {
   activeBookmarked,
   activeTabId,
-  addPrivateTab,
   addTab,
   bookmarks,
   clearHistory,
@@ -36,6 +35,21 @@ export function CommandPalette() {
   const [selected, setSelected] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    if (!paletteOpen.value) return;
+    setQuery("");
+    setSelected(0);
+    requestAnimationFrame(() => inputRef.current?.focus());
+  }, [paletteOpen.value]);
+
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (wasOpen.current && !paletteOpen.value && !creatingBlank.value && document.activeElement?.id !== "omnibox") void ipc.uiFocusTab();
+    wasOpen.current = paletteOpen.value;
+  }, [paletteOpen.value]);
+
+  if (!paletteOpen.value) return null;
+
   const commands: Command[] = [
     { id: "new", label: "Новая вкладка", hint: "Ctrl+T", icon: "plus", run: () => void addTab() },
     {
@@ -43,7 +57,7 @@ export function CommandPalette() {
       label: "Приватная вкладка",
       hint: "Ctrl+Shift+N",
       icon: "moon",
-      run: () => void addPrivateTab(),
+      run: () => void addTab(true),
     },
     {
       id: "close",
@@ -139,21 +153,6 @@ export function CommandPalette() {
   const results = commands.filter((command) =>
     command.label.toLowerCase().includes(needle) || command.hint.includes(needle),
   );
-
-  useEffect(() => {
-    if (!paletteOpen.value) return;
-    setQuery("");
-    setSelected(0);
-    requestAnimationFrame(() => inputRef.current?.focus());
-  }, [paletteOpen.value]);
-
-  const wasOpen = useRef(false);
-  useEffect(() => {
-    if (wasOpen.current && !paletteOpen.value && !creatingBlank.value && document.activeElement?.id !== "omnibox") void ipc.uiFocusTab();
-    wasOpen.current = paletteOpen.value;
-  }, [paletteOpen.value]);
-
-  if (!paletteOpen.value) return null;
 
   const runCommand = (command: Command | undefined) => {
     if (!command) return;

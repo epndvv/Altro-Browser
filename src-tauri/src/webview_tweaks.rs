@@ -462,27 +462,24 @@ pub fn track_navigation(
             crate::diagnostics::event("webview.configure.failed", serde_json::json!({"tab":tab_id,"hresult":e.code().0}));
         }
         let source_state = state.clone();
-        let source_app = app.clone();
         let source_id = tab_id.clone();
         let _ = core.add_SourceChanged(
             &SourceChangedEventHandler::create(Box::new(move |core, _| {
                 let Some(core) = core else {
                     return Ok(());
                 };
-                sync_navigation(&core, &source_state, &source_app, &source_id)
+                sync_navigation(&core, &source_state, &source_id)
             })),
             &mut source_token,
         );
 
         let mut history_token = 0i64;
-        let history_state = state.clone();
-        let history_app = app.clone();
         let _ = core.add_HistoryChanged(
             &HistoryChangedEventHandler::create(Box::new(move |core, _| {
                 let Some(core) = core else {
                     return Ok(());
                 };
-                sync_navigation(&core, &history_state, &history_app, &tab_id)
+                sync_navigation(&core, &state, &tab_id)
             })),
             &mut history_token,
         );
@@ -494,7 +491,6 @@ pub fn track_navigation(
 unsafe fn sync_navigation(
     core: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2,
     state: &crate::state::AppState,
-    app: &tauri::AppHandle,
     tab_id: &str,
 ) -> windows::core::Result<()> {
     use webview2_com::take_pwstr;
@@ -510,7 +506,6 @@ unsafe fn sync_navigation(
     core.CanGoForward(&mut can_forward)?;
 
     let _ = state.navigation_changed(
-        app.clone(),
         tab_id,
         &url,
         can_back.as_bool(),
@@ -536,7 +531,6 @@ pub fn track_navigation(
 pub fn track_download_progress(
     webview: &tauri::Webview<tauri::Wry>,
     state: crate::state::AppState,
-    app: tauri::AppHandle,
 ) {
     use tauri::webview::PlatformWebview;
     use webview2_com::{
@@ -579,12 +573,10 @@ pub fn track_download_progress(
                 remember_download_operation(&path, &operation);
 
                 let progress_state = state.clone();
-                let progress_app = app.clone();
                 let progress_url = url.clone();
                 let progress_path = path.clone();
 
                 let finish_state = state.clone();
-                let finish_app = app.clone();
                 let finish_path = path.clone();
                 let mut finish_token = 0i64;
                 let _ = operation.add_StateChanged(
@@ -599,16 +591,15 @@ pub fn track_download_progress(
                         }
                         // При ошибке wry отдаёт path=None, но конкретная операция
                         // знает свой путь ещё с DownloadStarting.
-                        let mut result = PWSTR::null();
-                        let _ = active.ResultFilePath(&mut result);
                         let final_path = if finish_path.is_empty() {
+                            let mut result = PWSTR::null();
+                            let _ = active.ResultFilePath(&mut result);
                             take_pwstr(result)
                         } else {
                             finish_path.clone()
                         };
                         if download_state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
                             let _ = finish_state.finish_download_operation(
-                                finish_app.clone(),
                                 &final_path,
                                 true,
                             );
@@ -620,7 +611,6 @@ pub fn track_download_progress(
                             let _ = active.CanResume(&mut can_resume);
                             let resumable = can_resume.as_bool();
                             let _ = finish_state.finish_download_interrupted(
-                                finish_app.clone(),
                                 &final_path,
                                 resumable,
                             );
@@ -646,7 +636,6 @@ pub fn track_download_progress(
                         active.BytesReceived(&mut received)?;
                         active.TotalBytesToReceive(&mut total)?;
                         let _ = progress_state.update_download_progress(
-                            progress_app.clone(),
                             &progress_path,
                             &progress_url,
                             received.max(0) as u64,
@@ -668,7 +657,6 @@ pub fn track_download_progress(
 pub fn track_download_progress(
     _webview: &tauri::Webview<tauri::Wry>,
     _state: crate::state::AppState,
-    _app: tauri::AppHandle,
 ) {
 }
 
@@ -678,7 +666,6 @@ pub fn track_download_progress(
 pub fn track_favicon(
     webview: &tauri::Webview<tauri::Wry>,
     state: crate::state::AppState,
-    app: tauri::AppHandle,
     tab_id: String,
 ) {
     use base64::Engine;
@@ -704,7 +691,6 @@ pub fn track_favicon(
         let favicon_core = core15.clone();
         let handler = FaviconChangedEventHandler::create(Box::new(move |_, _| {
             let icon_state = state.clone();
-            let icon_app = app.clone();
             let icon_id = tab_id.clone();
 
             let completed = GetFaviconCompletedHandler::create(Box::new(move |hr, stream| {
@@ -738,7 +724,7 @@ pub fn track_favicon(
                     base64::engine::general_purpose::STANDARD.encode(&bytes)
                 );
                 let _ = icon_state.set_favicon(&icon_id, &data_url);
-                icon_state.schedule_emit(icon_app.clone());
+                icon_state.schedule_emit();
                 Ok(())
             }));
 
@@ -754,7 +740,6 @@ pub fn track_favicon(
 pub fn track_favicon(
     _webview: &tauri::Webview<tauri::Wry>,
     _state: crate::state::AppState,
-    _app: tauri::AppHandle,
     _tab_id: String,
 ) {
 }

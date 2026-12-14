@@ -1,5 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect } from "preact/hooks";
 import { BrowserMenu } from "../components/BrowserMenu/BrowserMenu";
 import { CommandPalette } from "../components/CommandPalette/CommandPalette";
 import { DownloadsBubble } from "../components/DownloadsBubble/DownloadsBubble";
@@ -26,7 +26,7 @@ import {
   applySnapshot,
   applyTheme,
   closeTab,
-  downloads,
+  activeDownloadCount,
   downloadsOpen,
   menuOpen,
   navBack,
@@ -170,26 +170,6 @@ export function App() {
   // Проверяем обновления после старта и затем раз в несколько часов.
   useEffect(() => startUpdateChecks(), []);
 
-  // При новой загрузке сами открываем панель — как в Chrome.
-  const knownDownloads = useRef<Set<string> | null>(null);
-  useEffect(() => {
-    const ids = new Set(downloads.value.map((item) => item.id));
-    if (knownDownloads.current === null) {
-      knownDownloads.current = ids;
-      return;
-    }
-    const fresh = downloads.value.find(
-      (item) => item.state === "active" && !knownDownloads.current?.has(item.id),
-    );
-    knownDownloads.current = ids;
-    if (fresh) {
-      menuOpen.value = false;
-      paletteOpen.value = false;
-      tabMenu.value = null;
-      downloadsOpen.value = true;
-    }
-  }, [downloads.value]);
-
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       // Горячие клавиши привязаны к физическим кнопкам, как в Chrome:
@@ -258,7 +238,7 @@ export function App() {
     tabMenu.value !== null ||
     downloadsOpen.value ||
     suggestOpen.value || updateNoticeOpen.value;
-  const activeDownloads = downloads.value.filter((item) => item.state === "active").length;
+  const activeDownloads = activeDownloadCount.value;
 
   useEffect(() => {
     void ipc.uiOverlay(overlayOpen).catch((error) => {

@@ -2,23 +2,17 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import appIcon from "../../../app-icon-128.png";
 import {
   bookmarks,
-  copyText,
   navigate,
   openInNewTab,
   removeBookmark,
   saveBookmark,
 } from "../../store/app";
-import type { Bookmark } from "../../ipc/bridge";
+import type { Bookmark, BookmarkInput } from "../../ipc/bridge";
+import { copyText } from "../../utils/dom";
 import { hostOf } from "../../utils/downloads";
 import { SuggestionList } from "../SearchSuggest/SuggestionList";
 import { useSearchSuggest } from "../SearchSuggest/useSearchSuggest";
 import { Icon, type IconName } from "../ui/Icon";
-
-interface BookmarkDraft {
-  id: string | null;
-  title: string;
-  url: string;
-}
 
 interface BookmarkErrors {
   title?: string;
@@ -38,7 +32,7 @@ function initialOf(item: Bookmark): string {
 
 export function NewTab() {
   const [value, setValue] = useState("");
-  const [draft, setDraft] = useState<BookmarkDraft | null>(null);
+  const [draft, setDraft] = useState<BookmarkInput | null>(null);
   const [errors, setErrors] = useState<BookmarkErrors>({});
   const [saving, setSaving] = useState(false);
   const [dialogSeq, setDialogSeq] = useState(0);

@@ -1,3 +1,4 @@
+import { computed } from "@preact/signals";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import appIcon from "../../../app-icon-128.png";
 import type { TabMeta } from "../../ipc/bridge";
@@ -28,9 +29,8 @@ function prefersReducedMotion(): boolean {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
-function isNewTab(tab: TabMeta): boolean {
-  return tab.url === "altro://newtab";
-}
+// Изменение заголовка или иконки не меняет порядок и ширину вкладок.
+const tabLayout = computed(() => JSON.stringify(tabs.value.map(({ id, pinned }) => [id, pinned])));
 
 /** Монохромная метка вкладки: первая буква хоста вместо цветного фавикона. */
 function tabMark(tab: TabMeta): string {
@@ -331,7 +331,6 @@ export function TabStrip() {
         settleTimer.current = null;
       }
       clearDragVisuals();
-      document.body.classList.remove("tab-dragging");
     };
     // Обработчики работают только с refs; пересоздавать их на каждый рендер не нужно.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -378,13 +377,7 @@ export function TabStrip() {
       prev.forEach((id) => {
         if (current.has(id)) next.add(id);
       });
-      let changed = next.size !== prev.size;
-      if (!changed) {
-        prev.forEach((id) => {
-          if (!next.has(id)) changed = true;
-        });
-      }
-      return changed ? next : prev;
+      return next.size === prev.size ? prev : next;
     });
 
     // Перестановка после drop уже анимирована вручную: FLIP здесь не нужен.
@@ -424,7 +417,7 @@ export function TabStrip() {
       cancelAnimationFrame(outerFrame);
       if (innerFrame !== null) cancelAnimationFrame(innerFrame);
     };
-  }, [tabs.value]);
+  }, [tabLayout.value]);
 
   // При выборе вкладки фон меняется сразу, без фейда.
   useLayoutEffect(() => {
@@ -486,7 +479,7 @@ export function TabStrip() {
     tabRefs.current.forEach((element) => observer.observe(element));
     measure();
     return () => observer.disconnect();
-  }, [tabs.value]);
+  }, [tabLayout.value]);
 
   useEffect(() => {
     const frame = requestAnimationFrame(scrollActiveIntoView);
@@ -536,9 +529,7 @@ export function TabStrip() {
               <span class="tab-favicon" aria-hidden="true">
                 {tab.favicon ? (
                   <img src={tab.favicon} alt="" draggable={false} />
-                ) : isNewTab(tab) ? (
-                  <img class="tab-app-icon" src={appIcon} alt="" draggable={false} />
-                ) : tab.pinned ? (
+                ) : tab.pinned || tab.url === "altro://newtab" ? (
                   <img class="tab-app-icon" src={appIcon} alt="" draggable={false} />
                 ) : (
                   tabMark(tab)

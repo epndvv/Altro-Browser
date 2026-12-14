@@ -243,7 +243,6 @@ pub async fn suggest(state: State<'_, AppState>, query: String) -> AppResult<Vec
 #[tauri::command]
 pub async fn tab_new(
     state: State<'_, AppState>,
-    app: AppHandle,
     private: Option<bool>,
 ) -> AppResult<BrowserSnapshot> {
     if private.unwrap_or(false) {
@@ -251,9 +250,7 @@ pub async fn tab_new(
     } else {
         state.create_tab()?;
     }
-    let snapshot = state.snapshot()?;
-    state.schedule_emit(app);
-    Ok(snapshot)
+    state.snapshot()
 }
 
 #[tauri::command]
@@ -262,10 +259,8 @@ pub async fn tab_close(
     app: AppHandle,
     id: String,
 ) -> AppResult<BrowserSnapshot> {
-    state.close_unpinned_tab_loaded(app.clone(), &id)?;
-    let snapshot = state.snapshot()?;
-    state.schedule_emit(app);
-    Ok(snapshot)
+    state.close_unpinned_tab_loaded(app, &id)?;
+    state.snapshot()
 }
 
 /// Пункт «Закрыть» в контекстном меню может закрыть и закреплённую вкладку.
@@ -275,23 +270,18 @@ pub async fn tab_close_force(
     app: AppHandle,
     id: String,
 ) -> AppResult<BrowserSnapshot> {
-    state.close_tab_loaded(app.clone(), &id)?;
-    let snapshot = state.snapshot()?;
-    state.schedule_emit(app);
-    Ok(snapshot)
+    state.close_tab_loaded(app, &id)?;
+    state.snapshot()
 }
 
 #[tauri::command]
 pub async fn tab_pin(
     state: State<'_, AppState>,
-    app: AppHandle,
     id: String,
     pinned: bool,
 ) -> AppResult<BrowserSnapshot> {
     state.set_pinned(&id, pinned)?;
-    let snapshot = state.snapshot()?;
-    state.schedule_emit(app);
-    Ok(snapshot)
+    state.snapshot()
 }
 
 #[tauri::command]
@@ -300,13 +290,10 @@ pub async fn tab_close_others(
     app: AppHandle,
     id: String,
 ) -> AppResult<BrowserSnapshot> {
-    state.close_other_tabs(&id)?;
-    // Если целевая вкладка закреплена и восстанавливалась без WebView,
-    // это закрытие всё равно считается её первым выбором.
-    state.select_tab_loaded(app.clone(), &id)?;
-    let snapshot = state.snapshot()?;
-    state.schedule_emit(app);
-    Ok(snapshot)
+    if state.close_other_tabs(&id)? {
+        state.load_pending_webview(app, &id)?;
+    }
+    state.snapshot()
 }
 
 #[tauri::command]
@@ -315,11 +302,10 @@ pub async fn tab_close_right(
     app: AppHandle,
     id: String,
 ) -> AppResult<BrowserSnapshot> {
-    state.close_tabs_to_right(&id)?;
-    state.select_tab_loaded(app.clone(), &id)?;
-    let snapshot = state.snapshot()?;
-    state.schedule_emit(app);
-    Ok(snapshot)
+    if state.close_tabs_to_right(&id)? {
+        state.load_pending_webview(app, &id)?;
+    }
+    state.snapshot()
 }
 
 #[tauri::command]
@@ -328,24 +314,19 @@ pub async fn tab_select(
     app: AppHandle,
     id: String,
 ) -> AppResult<BrowserSnapshot> {
-    state.select_tab_loaded(app.clone(), &id)?;
-    let snapshot = state.snapshot()?;
-    state.schedule_emit(app);
-    Ok(snapshot)
+    state.select_tab_loaded(app, &id)?;
+    state.snapshot()
 }
 
 /// Меняет только порядок вкладок. WebView не пересоздаётся и не перезагружается.
 #[tauri::command]
 pub async fn tab_move(
     state: State<'_, AppState>,
-    app: AppHandle,
     id: String,
     to_index: usize,
 ) -> AppResult<BrowserSnapshot> {
     state.move_tab(&id, to_index)?;
-    let snapshot = state.snapshot()?;
-    state.schedule_emit(app);
-    Ok(snapshot)
+    state.snapshot()
 }
 
 #[tauri::command]
@@ -355,62 +336,40 @@ pub async fn nav_to(
     id: String,
     input: String,
 ) -> AppResult<BrowserSnapshot> {
-    state.navigate(app.clone(), &id, &input)?;
-    let snapshot = state.snapshot()?;
-    state.schedule_emit(app);
-    Ok(snapshot)
+    state.navigate(app, &id, &input)?;
+    state.snapshot()
 }
 
 #[tauri::command]
 pub async fn nav_back(
     state: State<'_, AppState>,
-    app: AppHandle,
     id: String,
 ) -> AppResult<BrowserSnapshot> {
     state.back(&id)?;
-    let snapshot = state.snapshot()?;
-    state.schedule_emit(app);
-    Ok(snapshot)
+    state.snapshot()
 }
 
 #[tauri::command]
 pub async fn nav_forward(
     state: State<'_, AppState>,
-    app: AppHandle,
     id: String,
 ) -> AppResult<BrowserSnapshot> {
     state.forward(&id)?;
-    let snapshot = state.snapshot()?;
-    state.schedule_emit(app);
-    Ok(snapshot)
+    state.snapshot()
 }
 
 #[tauri::command]
 pub async fn nav_reload(
     state: State<'_, AppState>,
-    app: AppHandle,
     id: String,
 ) -> AppResult<BrowserSnapshot> {
     state.reload(&id)?;
-    let snapshot = state.snapshot()?;
-    state.schedule_emit(app);
-    Ok(snapshot)
+    state.snapshot()
 }
 
 #[tauri::command]
-pub async fn ui_overlay(
-    state: State<'_, AppState>,
-    app: AppHandle,
-    active: bool,
-) -> AppResult<BrowserSnapshot> {
-    if active {
-        state.show_overlay()?;
-    } else {
-        state.hide_overlay()?;
-    }
-    let snapshot = state.snapshot()?;
-    state.schedule_emit(app);
-    Ok(snapshot)
+pub async fn ui_overlay(state: State<'_, AppState>, active: bool) -> AppResult<()> {
+    state.set_overlay(active)
 }
 
 /// Палитра закрылась — клавиатура снова должна работать в активной вкладке.
@@ -422,52 +381,40 @@ pub async fn ui_focus_tab(state: State<'_, AppState>) -> AppResult<()> {
 #[tauri::command]
 pub async fn history_clear(
     state: State<'_, AppState>,
-    app: AppHandle,
 ) -> AppResult<BrowserSnapshot> {
     state.clear_history()?;
-    let snapshot = state.snapshot()?;
-    state.schedule_emit(app);
-    Ok(snapshot)
+    state.snapshot()
 }
 
 #[tauri::command]
 pub async fn bookmark_toggle(
     state: State<'_, AppState>,
-    app: AppHandle,
     id: String,
 ) -> AppResult<BrowserSnapshot> {
     state.toggle_bookmark(&id)?;
-    let snapshot = state.snapshot()?;
-    state.schedule_emit(app);
-    Ok(snapshot)
+    state.snapshot()
 }
 
 /// Добавить или изменить закладку. Валидация адреса — только в Rust.
 #[tauri::command]
 pub async fn bookmark_save(
     state: State<'_, AppState>,
-    app: AppHandle,
     id: Option<String>,
     title: String,
     url: String,
 ) -> AppResult<BrowserSnapshot> {
     let url = state.save_bookmark(id.as_deref(), &title, &url)?;
-    state.maybe_refresh_bookmark_icon(app.clone(), &url);
-    let snapshot = state.snapshot()?;
-    state.schedule_emit(app);
-    Ok(snapshot)
+    state.maybe_refresh_bookmark_icon(&url);
+    state.snapshot()
 }
 
 #[tauri::command]
 pub async fn bookmark_remove(
     state: State<'_, AppState>,
-    app: AppHandle,
     id: String,
 ) -> AppResult<BrowserSnapshot> {
     state.remove_bookmark(&id)?;
-    let snapshot = state.snapshot()?;
-    state.schedule_emit(app);
-    Ok(snapshot)
+    state.snapshot()
 }
 
 #[tauri::command]
@@ -477,23 +424,13 @@ pub async fn downloads_clear(
 ) -> AppResult<BrowserSnapshot> {
     // Убирая список, останавливаем живые операции: иначе они продолжат
     // качаться без записи и без единой кнопки управления.
-    let snapshot = state.snapshot()?;
-    for item in &snapshot.downloads {
-        let controllable = matches!(item.state.as_str(), "active" | "paused")
-            || (item.state == "failed" && item.can_resume);
-        if !controllable {
-            continue;
-        }
-        if let Some(path) = item.path.as_deref() {
-            if run_download_action(&app, path, DownloadAction::Cancel) {
-                webview_tweaks::forget_download_operation(path);
-            }
+    for path in state.active_download_paths()? {
+        if run_download_action(&app, &path, DownloadAction::Cancel) {
+            webview_tweaks::forget_download_operation(&path);
         }
     }
     state.clear_downloads()?;
-    let snapshot = state.snapshot()?;
-    state.schedule_emit(app);
-    Ok(snapshot)
+    state.snapshot()
 }
 
 #[tauri::command]
@@ -509,9 +446,7 @@ pub async fn downloads_remove(
         }
     }
     state.remove_download(&id)?;
-    let snapshot = state.snapshot()?;
-    state.schedule_emit(app);
-    Ok(snapshot)
+    state.snapshot()
 }
 
 #[tauri::command]
@@ -527,9 +462,7 @@ pub async fn download_pause(
         state.set_download_paused(&id, false)?;
         return Err(AppError::new("Не удалось поставить загрузку на паузу"));
     }
-    let snapshot = state.snapshot()?;
-    state.schedule_emit(app);
-    Ok(snapshot)
+    state.snapshot()
 }
 
 #[tauri::command]
@@ -544,9 +477,7 @@ pub async fn download_resume(
         state.mark_download_resume_failed(&id)?;
         return Err(AppError::new("Не удалось продолжить загрузку"));
     }
-    let snapshot = state.snapshot()?;
-    state.schedule_emit(app);
-    Ok(snapshot)
+    state.snapshot()
 }
 
 #[tauri::command]
@@ -561,24 +492,19 @@ pub async fn download_cancel(
         // Отменённую операцию уже не возобновить — handle больше не нужен.
         webview_tweaks::forget_download_operation(&path);
     }
-    let snapshot = state.snapshot()?;
-    state.schedule_emit(app);
-    Ok(snapshot)
+    state.snapshot()
 }
 
 /// Удаляет файл завершённой загрузки в корзину. Путь берётся из store по id.
 #[tauri::command]
 pub async fn download_delete(
     state: State<'_, AppState>,
-    app: AppHandle,
     id: String,
 ) -> AppResult<BrowserSnapshot> {
     let path = state.completed_download_path(&id)?;
     move_to_recycle_bin(&path)?;
     state.mark_download_deleted(&id)?;
-    let snapshot = state.snapshot()?;
-    state.schedule_emit(app);
-    Ok(snapshot)
+    state.snapshot()
 }
 
 #[tauri::command]

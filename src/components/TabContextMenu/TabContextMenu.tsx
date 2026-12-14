@@ -6,7 +6,7 @@ import {
   closeTab,
   closeTabsToRight,
   closedTabs,
-  duplicateTab,
+  openInNewTab,
   navReload,
   reopenClosedTab,
   togglePin,
@@ -30,11 +30,11 @@ export function TabContextMenu() {
   const state = tabMenu.value;
   if (!state) return null;
 
-  const tab = tabs.value.find((item) => item.id === state.tabId);
+  const index = tabs.value.findIndex((item) => item.id === state.tabId);
+  const tab = tabs.value[index];
   if (!tab) return null;
 
   const internal = tab.url.startsWith("altro://");
-  const index = tabs.value.findIndex((item) => item.id === tab.id);
   const bookmarked = bookmarks.value.some((item) => item.url === tab.url);
 
   const items: MenuItem[] = [
@@ -51,7 +51,7 @@ export function TabContextMenu() {
       id: "duplicate",
       label: "Дублировать",
       icon: "copy",
-      run: () => void duplicateTab(tab),
+      run: () => void openInNewTab(tab.url, tab.private),
     },
     {
       id: "pin",

@@ -66,13 +66,6 @@ export function useVirtualWindow<T extends HTMLElement = HTMLElement>({
   const [range, setRange] = useState({ start: 0, end: Math.min(count, threshold) });
 
   const recalculate = useCallback(() => {
-    if (!enabled) {
-      setRange((previous) =>
-        previous.start === 0 && previous.end === count ? previous : { start: 0, end: count },
-      );
-      return;
-    }
-
     const element = containerRef.current;
     if (!element) return;
 
@@ -80,13 +73,14 @@ export function useVirtualWindow<T extends HTMLElement = HTMLElement>({
     setRange((previous) =>
       previous.start === next.start && previous.end === next.end ? previous : next,
     );
-  }, [count, enabled, overscan, rowHeight]);
+  }, [count, overscan, rowHeight]);
 
   useEffect(() => {
+    if (!enabled) return;
     recalculate();
     window.addEventListener("resize", recalculate);
     return () => window.removeEventListener("resize", recalculate);
-  }, [recalculate]);
+  }, [enabled, recalculate]);
 
   return {
     containerRef,
@@ -95,6 +89,6 @@ export function useVirtualWindow<T extends HTMLElement = HTMLElement>({
     end: enabled ? range.end : count,
     before: enabled ? offsetOf(rowHeight, range.start) : 0,
     after: enabled ? Math.max(0, offsetOf(rowHeight, count) - offsetOf(rowHeight, range.end)) : 0,
-    onScroll: recalculate,
+    onScroll: enabled ? recalculate : undefined,
   };
 }

@@ -13,7 +13,7 @@ import { Icon } from "../ui/Icon";
 export function DownloadsBubble() {
   if (!downloadsOpen.value) return null;
 
-  const items = downloads.value.slice().reverse().slice(0, 6);
+  const items = downloads.value.slice(-6).reverse();
   const activeCount = downloads.value.filter(
     (item) => item.state === "active" || item.state === "paused",
   ).length;

@@ -6,9 +6,9 @@ import { isDesktop } from "./ipc/bridge";
 
 type Phase = "idle" | "checking" | "downloading" | "ready" | "installing" | "installed" | "current" | "error";
 export const updatePhase = signal<Phase>("idle");
-export const updateVersion = signal("");
+const updateVersion = signal("");
 export const runningVersion = signal("");
-export const updateError = signal("");
+const updateError = signal("");
 export const updateNoticeOpen = signal(false);
 let verified: Update | undefined;
 let inFlight: Promise<void> | undefined;
@@ -23,7 +23,7 @@ export function updateStatusText(): string {
     case "checking": return "Проверяем обновления…";
     case "downloading": return `Скачиваем и проверяем версию ${updateVersion.value}…`;
     case "ready": return `Пакет ${updateVersion.value} скачан, подпись проверена.`;
-    case "installing": return "Сохраняем сессию и передаём управление установщику…";
+    case "installing": return "Сохраняем вкладки и перезапускаем браузер для обновления…";
     case "installed": return `Запущена обновлённая версия ${runningVersion.value}.`;
     case "current": return "У вас последняя версия";
     case "error": return updateError.value;
@@ -70,7 +70,8 @@ export function checkForUpdates({ automatic = false } = {}): Promise<void> {
       // Require a static, channel-specific release entry (no universal EXE).
       const platforms = update.rawJson.platforms as Record<string, { url?: string; signature?: string }> | undefined;
       const asset = platforms?.[target];
-      if (!asset?.signature || !asset.url || new URL(asset.url).protocol !== "https:") throw Error("package");
+      if ("url" in update.rawJson || "signature" in update.rawJson ||
+          !asset?.signature || !asset.url || new URL(asset.url).protocol !== "https:") throw Error("package");
       updateVersion.value = update.version;
       stage = "download";
       updatePhase.value = "downloading";

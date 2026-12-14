@@ -1,6 +1,6 @@
 import type { DownloadEntry } from "../ipc/bridge";
 
-export function formatBytes(bytes: number): string {
+function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} Б`;
   const units = ["КБ", "МБ", "ГБ"];
   let value = bytes / 1024;
@@ -25,7 +25,7 @@ export function faviconKeyOf(url: string): string {
   return hostOf(url).toLowerCase();
 }
 
-export function formatSpeed(bytesPerSecond: number): string {
+function formatSpeed(bytesPerSecond: number): string {
   return `${formatBytes(bytesPerSecond)}/с`;
 }
 
@@ -51,11 +51,13 @@ export function statusOf(item: DownloadEntry): string {
   return `Завершено · ${formatBytes(item.receivedBytes)}`;
 }
 
+const downloadTime = new Intl.DateTimeFormat("ru-RU", {
+  day: "numeric",
+  month: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
 export function timeOf(timestamp: number): string {
-  return new Date(timestamp * 1000).toLocaleString("ru-RU", {
-    day: "numeric",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  return downloadTime.format(timestamp * 1000);
 }

@@ -2,7 +2,7 @@ use crate::{
     diagnostics,
     error::{AppError, AppResult},
     icon_fetch::{self, FetchedIcon},
-    models::{Bookmark, BrowserSnapshot, DownloadEntry, HistoryEntry, Suggestion, TabMeta},
+    models::{Bookmark, BrowserSnapshot, DownloadEntry, DownloadSnapshot, HistoryEntry, Suggestion, TabMeta},
     tab_sleep::{self, AudioState, FormState, SleepFacts},
     url::{
         canonical_internal_url, host_of_url, normalize_bookmark_url, normalize_input, NavTarget,
@@ -17,8 +17,8 @@ use std::{
     path::{Path, PathBuf},
     str::FromStr,
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc, Mutex, MutexGuard,
+        atomic::{AtomicU64, Ordering},
+        Arc, Condvar, Mutex, MutexGuard,
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -39,7 +39,49 @@ const FAVICON_LIMIT: usize = 256;
 const STORE_FILE: &str = "altro-store.json";
 /// Изменения сессии пишутся на диск после короткой паузы, а не на каждый клик.
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
-const SAVE_TICK: Duration = Duration::from_millis(100);
+const UPDATE_DELAY: Duration = Duration::from_millis(100);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Update {
+    Downloads,
+    Browser,
+}
+
+#[derive(Default)]
+struct Pending {
+    save_at: Option<Instant>,
+    update: Option<(Instant, Update)>,
+}
+
+impl Pending {
+    fn next_deadline(&self) -> Option<Instant> {
+        self.save_at.into_iter().chain(self.update.map(|(at, _)| at)).min()
+    }
+
+    fn queue(&mut self, update: Update) {
+        match &mut self.update {
+            None => self.update = Some((Instant::now() + UPDATE_DELAY, update)),
+            // Срок первого события сохраняем даже при непрерывной загрузке.
+            Some((_, kind)) if update == Update::Browser => *kind = update,
+            _ => {}
+        }
+    }
+
+    fn take_due(&mut self, now: Instant) -> (Option<Update>, bool) {
+        let update = match self.update {
+            Some((at, kind)) if at <= now => {
+                self.update = None;
+                Some(kind)
+            }
+            _ => None,
+        };
+        let save = self.save_at.is_some_and(|at| at <= now);
+        if save {
+            self.save_at = None;
+        }
+        (update, save)
+    }
+}
 
 struct BrowserTab {
     meta: TabMeta,
@@ -268,7 +310,7 @@ fn favicon_domain(url: &str) -> Option<String> {
     if !is_web_url(url) {
         return None;
     }
-    let host = host_of_url(url).trim_start_matches("www.").to_lowercase();
+    let host = suggestion_host(url);
     (!host.is_empty()).then_some(host)
 }
 
@@ -341,10 +383,8 @@ struct Inner {
     /// Отдельный mutex: снимок и запись не должны перемешиваться.
     store_io: Mutex<()>,
     last_saved: Mutex<Option<String>>,
-    /// Момент последнего изменения сессии. `None` — сохранять нечего.
-    save_dirty_since: Mutex<Option<Instant>>,
-    save_worker_started: AtomicBool,
-    emit_scheduled: AtomicBool,
+    pending: Mutex<Pending>,
+    wake_worker: Condvar,
     sequence: AtomicU64,
 }
 
@@ -495,9 +535,8 @@ impl Default for AppState {
             store_path: Mutex::new(None),
             store_io: Mutex::new(()),
             last_saved: Mutex::new(None),
-            save_dirty_since: Mutex::new(None),
-            save_worker_started: AtomicBool::new(false),
-            emit_scheduled: AtomicBool::new(false),
+            pending: Mutex::new(Pending::default()),
+            wake_worker: Condvar::new(),
             sequence: AtomicU64::new(0),
         }))
     }
@@ -549,49 +588,54 @@ impl AppState {
         // Путь появляется только после загрузки: до этого save_store ничего
         // не пишет и пустое стартовое состояние не затирает файл сессии.
         *lock(&self.0.store_path)? = Some(path);
-        self.start_save_worker();
+        let state = self.clone();
+        let handle = app.clone();
+        std::thread::Builder::new()
+            .name("altro-sync".into())
+            .spawn(move || state.run_worker(handle))?;
         Ok(())
     }
 
-    /// Единственный фоновый поток записи: изменения копятся, а на диск
-    /// попадают после `SAVE_DEBOUNCE` тишины.
-    fn start_save_worker(&self) {
-        if self.0.save_worker_started.swap(true, Ordering::AcqRel) {
-            return;
-        }
-        let state = self.clone();
-        let spawned = std::thread::Builder::new()
-            .name("altro-save".into())
-            .spawn(move || loop {
-                std::thread::sleep(SAVE_TICK);
-                state.save_if_due();
-            });
-        if spawned.is_err() {
-            self.0.save_worker_started.store(false, Ordering::Release);
-            eprintln!("altro: could not start session save worker");
-        }
-    }
+    /// Один поток ждёт первого события или ближайшего срока без опроса в простое.
+    fn run_worker(&self, app: AppHandle) {
+        let wake = &self.0.wake_worker;
+        while let Ok(mut pending) = self.0.pending.lock() {
+            loop {
+                pending = match pending.next_deadline() {
+                    None => {
+                        let Ok(guard) = wake.wait(pending) else { return };
+                        guard
+                    }
+                    Some(at) => {
+                        let delay = at.saturating_duration_since(Instant::now());
+                        if delay.is_zero() {
+                            break;
+                        }
+                        let Ok((guard, _)) = wake.wait_timeout(pending, delay) else { return };
+                        guard
+                    }
+                };
+            }
+            let (update, save) = pending.take_due(Instant::now());
+            drop(pending);
 
-    fn save_if_due(&self) {
-        let due = match self.0.save_dirty_since.lock() {
-            Ok(mut dirty) => match *dirty {
-                Some(at) if at.elapsed() >= SAVE_DEBOUNCE => {
-                    *dirty = None;
-                    true
+            match update {
+                Some(Update::Browser) => {
+                    if let Ok(snapshot) = self.snapshot() {
+                        let _ = app.emit_to("chrome", UPDATE_EVENT, snapshot);
+                    }
                 }
-                _ => false,
-            },
-            Err(_) => false,
-        };
-        if !due {
-            return;
-        }
-        if let Err(error) = self.save_store() {
-            eprintln!("altro: session save failed: {error}");
-            // Не теряем правку: попробуем записать ещё раз после паузы.
-            if let Ok(mut dirty) = self.0.save_dirty_since.lock() {
-                if dirty.is_none() {
-                    *dirty = Some(Instant::now());
+                Some(Update::Downloads) => {
+                    if let Ok(snapshot) = self.download_snapshot() {
+                        let _ = app.emit_to("chrome", UPDATE_EVENT, snapshot);
+                    }
+                }
+                None => {}
+            }
+            if save {
+                if let Err(error) = self.save_store() {
+                    eprintln!("altro: session save failed: {error}");
+                    self.schedule_save();
                 }
             }
         }
@@ -645,7 +689,6 @@ impl AppState {
                     title: item.title,
                     url,
                     loading: false,
-                    progress: 0.0,
                     favicon,
                     can_back: false,
                     can_forward: false,
@@ -759,6 +802,14 @@ impl AppState {
         })
     }
 
+    fn download_snapshot(&self) -> AppResult<DownloadSnapshot> {
+        let data = lock(&self.0.data)?;
+        Ok(DownloadSnapshot {
+            sequence: self.0.sequence.fetch_add(1, Ordering::Relaxed) + 1,
+            downloads: data.downloads.clone(),
+        })
+    }
+
     /// Подсказки для адресной строки и поиска на новой вкладке.
     /// История и закладки сводятся по URL: частота — сумма визитов,
     /// свежесть — последний визит. Приоритет отдаём началу домена.
@@ -768,33 +819,23 @@ impl AppState {
             return Ok(Vec::new());
         }
 
-        struct Candidate {
-            url: String,
-            title: String,
-            host: String,
-            visits: u64,
-            last_visit: u64,
-            bookmark: bool,
-        }
-
         let data = lock(&self.0.data)?;
-        let mut merged: HashMap<String, Candidate> = HashMap::new();
+        let mut merged = HashMap::with_capacity(data.history.len() + data.bookmarks.len());
 
         for entry in &data.history {
             if !is_web_url(&entry.url) {
                 continue;
             }
             let key = suggestion_key(&entry.url);
-            let host = suggestion_host(&entry.url);
-            let candidate = merged.entry(key).or_insert_with(|| Candidate {
+            let candidate = merged.entry(key).or_insert_with(|| Suggestion {
                 url: entry.url.clone(),
                 title: entry.title.clone(),
-                host,
-                visits: 0,
+                host: suggestion_host(&entry.url),
+                visit_count: 0,
                 last_visit: 0,
                 bookmark: false,
             });
-            candidate.visits = candidate.visits.saturating_add(entry.visit_count.max(1));
+            candidate.visit_count = candidate.visit_count.saturating_add(entry.visit_count.max(1));
             if entry.visited_at >= candidate.last_visit {
                 candidate.last_visit = entry.visited_at;
                 candidate.url = entry.url.clone();
@@ -809,22 +850,23 @@ impl AppState {
                 continue;
             }
             let key = suggestion_key(&bookmark.url);
-            let host = suggestion_host(&bookmark.url);
-            let candidate = merged.entry(key).or_insert_with(|| Candidate {
+            let candidate = merged.entry(key).or_insert_with(|| Suggestion {
                 url: bookmark.url.clone(),
                 title: bookmark.title.clone(),
-                host,
-                visits: 0,
+                host: suggestion_host(&bookmark.url),
+                visit_count: 0,
                 last_visit: 0,
                 bookmark: false,
             });
             candidate.bookmark = true;
             // Закладка без визитов всё равно должна попадать в выдачу.
-            candidate.visits = candidate.visits.max(1);
+            candidate.visit_count = candidate.visit_count.max(1);
             if candidate.title.trim().is_empty() && !bookmark.title.trim().is_empty() {
                 candidate.title = bookmark.title.clone();
             }
         }
+
+        drop(data);
 
         let mut matches = merged
             .into_values()
@@ -840,27 +882,21 @@ impl AppState {
             })
             .collect::<Vec<_>>();
 
-        matches.sort_by(|(prefix_a, a), (prefix_b, b)| {
+        let rank = |(prefix_a, a): &(bool, Suggestion), (prefix_b, b): &(bool, Suggestion)| {
             prefix_b
                 .cmp(prefix_a)
-                .then_with(|| b.visits.cmp(&a.visits))
+                .then_with(|| b.visit_count.cmp(&a.visit_count))
                 .then_with(|| b.last_visit.cmp(&a.last_visit))
                 .then_with(|| a.title.cmp(&b.title))
                 .then_with(|| a.url.cmp(&b.url))
-        });
-
-        Ok(matches
-            .into_iter()
-            .take(limit)
-            .map(|(_, item)| Suggestion {
-                url: item.url,
-                title: item.title,
-                host: item.host,
-                visit_count: item.visits,
-                last_visit: item.last_visit,
-                bookmark: item.bookmark,
-            })
-            .collect())
+        };
+        // Сортировать целиком историю ради первых шести позиций не требуется.
+        if matches.len() > limit {
+            matches.select_nth_unstable_by(limit, rank);
+            matches.truncate(limit);
+        }
+        matches.sort_unstable_by(rank);
+        Ok(matches.into_iter().map(|(_, item)| item).collect())
     }
 
     /// Восстанавливает сессию после создания окна. WebView получает только
@@ -997,31 +1033,16 @@ impl AppState {
     /// Порядок меняется в Rust: закреплённые всегда слева, при откреплении
     /// вкладка становится первой среди обычных.
     pub fn set_pinned(&self, id: &str, pinned: bool) -> AppResult<bool> {
-        let index = {
-            let data = lock(&self.0.data)?;
-            let Some(index) = data.tabs.iter().position(|tab| tab.meta.id == id) else {
-                return Ok(false);
-            };
-            if data.tabs[index].meta.pinned == pinned {
-                return Ok(true);
-            }
-            index
-        };
-
         let mut data = lock(&self.0.data)?;
+        let Some(index) = data.tabs.iter().position(|tab| tab.meta.id == id) else {
+            return Ok(false);
+        };
+        if data.tabs[index].meta.pinned == pinned {
+            return Ok(true);
+        }
         let mut tab = data.tabs.remove(index);
         tab.meta.pinned = pinned;
-        let insert_at = if pinned {
-            data.tabs
-                .iter()
-                .rposition(|item| item.meta.pinned)
-                .map_or(0, |last| last + 1)
-        } else {
-            data.tabs
-                .iter()
-                .position(|item| !item.meta.pinned)
-                .unwrap_or(data.tabs.len())
-        };
+        let insert_at = data.tabs.partition_point(|item| item.meta.pinned);
         data.tabs.insert(insert_at, tab);
         drop(data);
         self.schedule_save();
@@ -1035,7 +1056,7 @@ impl AppState {
         let Some(from) = data.tabs.iter().position(|tab| tab.meta.id == id) else {
             return Ok(false);
         };
-        let pinned_count = data.tabs.iter().take_while(|tab| tab.meta.pinned).count();
+        let pinned_count = data.tabs.partition_point(|tab| tab.meta.pinned);
         let pinned = data.tabs[from].meta.pinned;
         let (min, max) = if pinned {
             (0, pinned_count.saturating_sub(1))
@@ -1057,43 +1078,48 @@ impl AppState {
     /// Массовые закрытия не трогают закреплённые вкладки и оставляют активной
     /// ту, относительно которой считались «другие»/«справа».
     pub fn close_other_tabs(&self, id: &str) -> AppResult<bool> {
-        let ids = {
-            let data = lock(&self.0.data)?;
-            if !data.tabs.iter().any(|tab| tab.meta.id == id) {
-                return Ok(false);
-            }
-            data.tabs
-                .iter()
-                .filter(|tab| tab.meta.id != id && !tab.meta.pinned)
-                .map(|tab| tab.meta.id.clone())
-                .collect::<Vec<_>>()
-        };
-        self.close_keeping(id, ids)
+        self.close_keeping(id, false)
     }
 
     pub fn close_tabs_to_right(&self, id: &str) -> AppResult<bool> {
-        let ids = {
-            let data = lock(&self.0.data)?;
-            let Some(index) = data.tabs.iter().position(|tab| tab.meta.id == id) else {
-                return Ok(false);
-            };
-            data.tabs[index + 1..]
-                .iter()
-                .filter(|tab| !tab.meta.pinned)
-                .map(|tab| tab.meta.id.clone())
-                .collect::<Vec<_>>()
-        };
-        self.close_keeping(id, ids)
+        self.close_keeping(id, true)
     }
 
-    fn close_keeping(&self, id: &str, ids: Vec<String>) -> AppResult<bool> {
-        if ids.is_empty() {
-            return Ok(false);
+    fn close_keeping(&self, id: &str, only_right: bool) -> AppResult<bool> {
+        let mut views = Vec::new();
+        {
+            let mut data = lock(&self.0.data)?;
+            if !data.tabs.iter().any(|tab| tab.meta.id == id) {
+                return Ok(false);
+            }
+            let mut after_target = false;
+            data.tabs.retain_mut(|tab| {
+                if tab.meta.id == id {
+                    after_target = true;
+                    return true;
+                }
+                if tab.meta.pinned || (only_right && !after_target) {
+                    return true;
+                }
+                if let Some(view) = tab.webview.take() {
+                    views.push(view);
+                }
+                false
+            });
+            data.active_id = Some(id.to_owned());
+            if !data.tabs.iter().any(|tab| tab.meta.private) {
+                data.private_zoom.clear();
+            }
         }
-        self.select_tab(id)?;
-        for target in ids {
-            self.close_tab(&target)?;
+
+        // Закрываем все дочерние окна без блокировки, фокус меняем один раз.
+        let mut result = Ok(());
+        for view in views {
+            result = result.and(view.close());
         }
+        self.schedule_save();
+        self.apply_visibility()?;
+        result?;
         Ok(true)
     }
 
@@ -1128,57 +1154,19 @@ impl AppState {
                     let Some(tab) = data.tabs.iter_mut().find(|tab| tab.meta.id == id) else {
                         return Ok(());
                     };
-                    let pinned = tab.meta.pinned;
-                    let private = tab.meta.private;
-                    tab.meta = match page {
-                        "altro://history" => TabMeta {
-                            id: id.to_string(),
-                            title: "История".into(),
-                            url: page.into(),
-                            loading: false,
-                            progress: 0.0,
-                            favicon: None,
-                            can_back: false,
-                            can_forward: false,
-                            pinned,
-                            private,
-                            load_error: None,
-                        },
-                        "altro://downloads" => TabMeta {
-                            id: id.to_string(),
-                            title: "Загрузки".into(),
-                            url: page.into(),
-                            loading: false,
-                            progress: 0.0,
-                            favicon: None,
-                            can_back: false,
-                            can_forward: false,
-                            pinned,
-                            private,
-                            load_error: None,
-                        },
-                        "altro://settings" => TabMeta {
-                            id: id.to_string(),
-                            title: "Настройки".into(),
-                            url: page.into(),
-                            loading: false,
-                            progress: 0.0,
-                            favicon: None,
-                            can_back: false,
-                            can_forward: false,
-                            pinned,
-                            private,
-                            load_error: None,
-                        },
-                        _ => {
-                            let mut meta = TabMeta::new_tab(id.to_string());
-                            meta.pinned = pinned;
-                            meta.private = private;
-                            if private {
-                                meta.title = "Приватная вкладка".into();
-                            }
-                            meta
-                        }
+                    let title = match page {
+                        "altro://history" => "История",
+                        "altro://downloads" => "Загрузки",
+                        "altro://settings" => "Настройки",
+                        _ if tab.meta.private => "Приватная вкладка",
+                        _ => "Новая вкладка",
+                    };
+                    tab.meta = TabMeta {
+                        title: title.into(),
+                        url: page.into(),
+                        pinned: tab.meta.pinned,
+                        private: tab.meta.private,
+                        ..TabMeta::new_tab(id.to_string())
                     };
                     tab.suspended = false;
                     tab.hidden_since = None;
@@ -1224,20 +1212,20 @@ impl AppState {
         // A local document is a transient content tab. Only this view may
         // navigate to this specific file; ordinary web tabs still reject file:.
         let tab = self.create_private_tab()?;
-        self.add_content_webview(app.clone(), &tab.id, url.clone(), Some(url.clone()))?;
+        self.add_content_webview(app, &tab.id, url.clone(), Some(url.clone()))?;
         if let Some(tab) = lock(&self.0.data)?.tabs.iter_mut().find(|t| t.meta.id == tab.id) {
             tab.meta.url = url.to_string();
         }
         self.apply_visibility()?;
-        self.schedule_emit(app);
+        self.schedule_emit();
         Ok(())
     }
 
     /// Открывает адрес из `window.open` новой вкладкой.
     pub fn open_in_new_tab(&self, app: AppHandle, url: Url) -> AppResult<()> {
         let tab = self.create_tab()?;
-        self.navigate(app.clone(), &tab.id, url.as_str())?;
-        self.schedule_emit(app);
+        self.navigate(app, &tab.id, url.as_str())?;
+        self.schedule_emit();
         Ok(())
     }
 
@@ -1250,7 +1238,6 @@ impl AppState {
             tab.meta.title = title_from_url(url);
             tab.meta.load_error = Some(message.into());
             tab.meta.loading = false;
-            tab.meta.progress = 0.;
             tab.webview.clone()
         };
         if let Some(view) = view { view.hide()?; }
@@ -1269,9 +1256,9 @@ impl AppState {
             entry.meta.url = url.to_string();
             entry.meta.title = title_from_url(&url);
         }
-        if !background { self.load_pending_webview(app.clone(), &tab.id)?; }
+        if !background { self.load_pending_webview(app, &tab.id)?; }
         self.schedule_save();
-        self.schedule_emit(app);
+        self.schedule_emit();
         Ok(())
     }
 
@@ -1363,19 +1350,10 @@ impl AppState {
         Ok(map.get(site).copied().unwrap_or(1.0).clamp(0.5, 5.0))
     }
 
-    /// Поднимает хром над WebView вкладок: панели меню, палитры и загрузок
-    /// оказываются поверх страницы, но сама страница остаётся видимой.
-    pub fn show_overlay(&self) -> AppResult<()> {
+    /// Меняем порядок WebView для меню и панелей, оставляя состояние вкладок прежним.
+    pub fn set_overlay(&self, active: bool) -> AppResult<()> {
         if let Some(chrome) = lock(&self.0.chrome)?.clone() {
-            webview_tweaks::set_webview_zorder(&chrome, true);
-        }
-        Ok(())
-    }
-
-    /// Возвращает хром под WebView вкладок, чтобы страница снова получала клики.
-    pub fn hide_overlay(&self) -> AppResult<()> {
-        if let Some(chrome) = lock(&self.0.chrome)?.clone() {
-            webview_tweaks::set_webview_zorder(&chrome, false);
+            webview_tweaks::set_webview_zorder(&chrome, active);
         }
         Ok(())
     }
@@ -1421,6 +1399,16 @@ impl AppState {
         Ok(path)
     }
 
+    pub fn active_download_paths(&self) -> AppResult<Vec<String>> {
+        Ok(lock(&self.0.data)?
+            .downloads
+            .iter()
+            .filter(|item| item.controllable())
+            .filter_map(|item| item.path.clone())
+            .filter(|path| !path.is_empty())
+            .collect())
+    }
+
     /// Путь операции для Pause/Resume/Cancel. Состояние проверяем по id,
     /// чтобы с фронтенда нельзя было управлять произвольным файлом.
     pub fn active_download_path(&self, id: &str) -> AppResult<String> {
@@ -1428,11 +1416,7 @@ impl AppState {
         let item = data
             .downloads
             .iter()
-            .find(|item| {
-                item.id == id
-                    && (matches!(item.state.as_str(), "active" | "paused")
-                        || (item.state == "failed" && item.can_resume))
-            })
+            .find(|item| item.id == id && item.controllable())
             .ok_or_else(|| AppError::new("download is not active"))?;
         item.path
             .clone()
@@ -1698,7 +1682,7 @@ impl AppState {
     }
 
     /// Обновляем маленькие иконки при следующем посещении сайта.
-    pub fn maybe_refresh_bookmark_icon(&self, app: AppHandle, url: &str) {
+    pub fn maybe_refresh_bookmark_icon(&self, url: &str) {
         // Дальше работаем с адресом самой закладки, а не адресом после редиректа.
         let target = match lock(&self.0.data) {
             Ok(data) => data
@@ -1725,33 +1709,23 @@ impl AppState {
             .spawn(move || {
                 if let Some(icon) = icon_fetch::best_icon(&url) {
                     if state.apply_bookmark_icon(&url, &icon).unwrap_or(false) {
-                        state.schedule_emit(app);
+                        state.schedule_emit();
                     }
                 }
             });
     }
 
-    /// Сглаживает частые изменения: события летят пачкой через ~100 мс.
-    pub fn schedule_emit(&self, app: AppHandle) {
-        if self.0.emit_scheduled.swap(true, Ordering::AcqRel) {
-            return;
-        }
+    pub(crate) fn schedule_emit(&self) {
+        self.schedule_update(Update::Browser);
+    }
 
-        let state = self.clone();
-        let spawned = std::thread::Builder::new()
-            .name("altro-emit".into())
-            .spawn(move || {
-                std::thread::sleep(Duration::from_millis(100));
-                // Сначала открываем окно для новой записи: изменения, сделанные
-                // во время snapshot(), всё равно догонят следующим событием.
-                state.0.emit_scheduled.store(false, Ordering::Release);
-                if let Ok(snapshot) = state.snapshot() {
-                    let _ = app.emit_to("chrome", UPDATE_EVENT, snapshot);
-                }
-            });
-
-        if spawned.is_err() {
-            self.0.emit_scheduled.store(false, Ordering::Release);
+    fn schedule_update(&self, kind: Update) {
+        if let Ok(mut pending) = self.0.pending.lock() {
+            let first = pending.update.is_none();
+            pending.queue(kind);
+            if first {
+                self.0.wake_worker.notify_one();
+            }
         }
     }
 
@@ -1789,7 +1763,7 @@ impl AppState {
         let initial_url = Url::parse("about:blank")
             .map_err(|error| AppError::new(format!("invalid URL: {error}")))?;
         let private = lock(&self.0.data)?.tabs.iter().find(|t| t.meta.id == id).is_some_and(|t| t.meta.private);
-        let builder = self.webview_builder(app.clone(), id, &initial_url, document, private);
+        let builder = self.webview_builder(id, &initial_url, document, private);
         self.attach_content(app, id, target_url, builder, private)
     }
 
@@ -1800,7 +1774,7 @@ impl AppState {
         let Some(private) = private else { return Ok(None) };
         let tab = self.insert_tab(private, true)?;
         let blank = Url::parse("about:blank").expect("valid blank URL");
-        let builder = self.webview_builder(app.clone(), &tab.id, &blank, None, private).with_environment(env);
+        let builder = self.webview_builder(&tab.id, &blank, None, private).with_environment(env);
         let result = self.attach_content(app.clone(), &tab.id, blank, builder, private);
         if let Err(error) = result {
             self.host_error(&tab.id, url, "popup.create", "Не удалось открыть окно сайта.")?;
@@ -1809,7 +1783,7 @@ impl AppState {
         }
         self.mark_loading(&tab.id, true, url.as_str())?;
         self.apply_visibility()?;
-        self.schedule_emit(app);
+        self.schedule_emit();
         self.schedule_save();
         Ok(lock(&self.0.data)?.tabs.iter().find(|t| t.meta.id == tab.id).and_then(|t| t.webview.clone()))
     }
@@ -1825,9 +1799,9 @@ impl AppState {
         webview_tweaks::disable_browser_accelerators(&webview);
         webview_tweaks::configure_context_menus(&webview, Some((self.clone(), app.clone())));
         webview_tweaks::track_accelerators(&webview, app.clone(), self.clone());
-        webview_tweaks::track_navigation(&webview, self.clone(), app.clone(), id.to_string(), private);
-        webview_tweaks::track_download_progress(&webview, self.clone(), app.clone());
-        webview_tweaks::track_favicon(&webview, self.clone(), app.clone(), id.to_string());
+        webview_tweaks::track_navigation(&webview, self.clone(), app, id.to_string(), private);
+        webview_tweaks::track_download_progress(&webview, self.clone());
+        webview_tweaks::track_favicon(&webview, self.clone(), id.to_string());
         if target_url.as_str() != "about:blank" {
             if let Err(error) = webview.navigate(target_url) {
                 let _ = webview.close();
@@ -1836,15 +1810,14 @@ impl AppState {
         }
 
         let mut data = lock(&self.0.data)?;
-        let active = data.active_id.as_deref() == Some(id);
         if let Some(tab) = data.tabs.iter_mut().find(|tab| tab.meta.id == id) {
             tab.webview = Some(webview);
             tab.meta.loading = true;
-            tab.meta.progress = 25.0;
             tab.suspended = false;
             tab.form_probe_pending = false;
             tab.form_probed_at = None;
-            tab.hidden_since = if active { None } else { Some(Instant::now()) };
+            // Первое скрытие нового окна выполнит apply_visibility.
+            tab.hidden_since = None;
             return Ok(true);
         }
         drop(data);
@@ -1864,38 +1837,35 @@ impl AppState {
     }
 
     /// Создаёт WebView только для запрошенной вкладки, если она ещё не загружена.
-    fn load_pending_webview(&self, app: AppHandle, id: &str) -> AppResult<()> {
+    pub fn load_pending_webview(&self, app: AppHandle, id: &str) -> AppResult<()> {
         if let Some(url) = self.pending_webview_url(id)? {
             self.navigate(app, id, &url)?;
         }
         Ok(())
     }
 
-    fn webview_builder(&self, app: AppHandle, id: &str, url: &Url, document: Option<Url>, private: bool) -> WebviewBuilder<Wry> {
+    fn webview_builder(&self, id: &str, url: &Url, document: Option<Url>, private: bool) -> WebviewBuilder<Wry> {
         let load_state = self.clone();
-        let load_app = app.clone();
         let load_id = id.to_string();
 
         let download_state = self.clone();
-        let download_app = app.clone();
         let download_tab = id.to_string();
 
         let policy_id = id.to_string();
         let policy_state = self.clone();
-        let policy_app = app.clone();
 
         let title_state = self.clone();
-        let title_app = app;
         let title_id = id.to_string();
 
         let builder = WebviewBuilder::new(id.to_string(), WebviewUrl::External(url.clone()));
         #[cfg(not(windows))]
         let builder = {
             let state = self.clone();
-            let handle = load_app.clone();
             let source = id.to_owned();
             builder.on_new_window(move |url, _| {
-                let _ = state.open_link(handle.clone(), &source, url, false);
+                if let Ok(window) = state.window() {
+                    let _ = state.open_link(window.app_handle().clone(), &source, url, false);
+                }
                 tauri::webview::NewWindowResponse::Deny
             })
         };
@@ -1910,7 +1880,7 @@ impl AppState {
                 }
                 if let Some(reason) = navigation_block_reason(next) {
                     let _ = policy_state.host_error(&policy_id, next, reason.rule, "Политика Altro запрещает переход по этому адресу.");
-                    policy_state.schedule_emit(policy_app.clone());
+                    policy_state.schedule_emit();
                     return false;
                 }
                 true
@@ -1929,17 +1899,16 @@ impl AppState {
                         let _ = load_state.mark_loading(&load_id, false, &loaded_url);
                     }
                 }
-                load_state.schedule_emit(load_app.clone());
+                load_state.schedule_emit();
             })
             .on_document_title_changed(move |_webview, title| {
                 let _ = title_state.set_title(&title_id, &title);
-                title_state.schedule_emit(title_app.clone());
+                title_state.schedule_emit();
             })
             .on_download(move |_webview, event| {
                 match event {
                     DownloadEvent::Requested { url, destination } => {
                         let _ = download_state.start_download(
-                            download_app.clone(),
                             &download_tab,
                             url.as_str(),
                             destination.as_path(),
@@ -1950,7 +1919,6 @@ impl AppState {
                     #[cfg(not(windows))]
                     DownloadEvent::Finished { url, path, success } => {
                         let _ = download_state.finish_download(
-                            download_app.clone(),
                             url.as_str(),
                             path.as_deref(),
                             success,
@@ -1977,7 +1945,6 @@ impl AppState {
         if let Some(tab) = data.tabs.iter_mut().find(|tab| tab.meta.id == id) {
             if tab.meta.load_error.is_some() { return Ok(()); }
             tab.meta.loading = loading;
-            tab.meta.progress = if loading { 25.0 } else { 0.0 };
             // Закреплённая иконка хранится в store: временный сброс во время
             // загрузки не должен стирать последнюю сохранённую иконку.
             if loading && !tab.meta.pinned {
@@ -1994,7 +1961,6 @@ impl AppState {
     /// он уже содержит место по умолчанию (обычно папка «Загрузки»).
     fn start_download(
         &self,
-        app: AppHandle,
         tab_id: &str,
         url: &str,
         destination: &Path,
@@ -2012,7 +1978,7 @@ impl AppState {
                 tab_id: Some(tab_id.to_string()),
                 file_name,
                 url: url.to_string(),
-                path: Some(path.clone()),
+                path: Some(path),
                 state: "active".into(),
                 received_bytes: 0,
                 total_bytes: None,
@@ -2024,13 +1990,14 @@ impl AppState {
                 finished_at: None,
             });
             if data.downloads.len() > DOWNLOAD_LIMIT {
-                data.downloads.remove(0);
+                let removed = data.downloads.remove(0);
+                data.download_samples.remove(&removed.id);
             }
             (id, destination)
         };
 
-        self.poll_download_bytes(app.clone(), id, path)?;
-        self.schedule_emit(app);
+        self.poll_download_bytes(id, path)?;
+        self.schedule_update(Update::Downloads);
         self.save_store()
     }
 
@@ -2072,7 +2039,6 @@ impl AppState {
     /// Точный прогресс из WebView2: `BytesReceived` и `TotalBytesToReceive`.
     pub fn update_download_progress(
         &self,
-        app: AppHandle,
         path: &str,
         url: &str,
         received: u64,
@@ -2080,7 +2046,7 @@ impl AppState {
     ) -> AppResult<()> {
         if self.apply_download_progress(path, url, received, total)? {
             // Не пишем store на каждое событие байтов: финальное состояние сохраняет finish_download.
-            self.schedule_emit(app);
+            self.schedule_update(Update::Downloads);
         }
         Ok(())
     }
@@ -2111,38 +2077,32 @@ impl AppState {
     /// чтобы число не скакало на каждом пакете.
     fn record_download_speed(data: &mut Data, id: &str, received: u64) -> u64 {
         let now = Instant::now();
-        let (speed, at) = match data.download_samples.get(id) {
-            Some(sample) => {
-                let seconds = now.saturating_duration_since(sample.at).as_secs_f64();
-                if seconds >= 0.2 {
-                    let delta = received.saturating_sub(sample.bytes);
-                    let instant = (delta as f64 / seconds).round() as u64;
-                    let speed = if sample.speed == 0 {
-                        instant
-                    } else {
-                        (sample.speed.saturating_mul(2).saturating_add(instant)) / 3
-                    };
-                    (speed, now)
-                } else {
-                    (sample.speed, sample.at)
-                }
-            }
-            None => (0, now),
+        let Some(sample) = data.download_samples.get_mut(id) else {
+            data.download_samples.insert(
+                id.to_owned(),
+                DownloadSample { bytes: received, at: now, speed: 0 },
+            );
+            return 0;
         };
-        data.download_samples.insert(
-            id.to_string(),
-            DownloadSample {
-                bytes: received,
-                at,
-                speed,
-            },
-        );
-        speed
+        let seconds = now.saturating_duration_since(sample.at).as_secs_f64();
+        // Обновляем время и счётчик вместе, иначе частые события теряют часть байтов.
+        if seconds >= 0.2 {
+            let delta = received.saturating_sub(sample.bytes);
+            let instant = (delta as f64 / seconds).round() as u64;
+            sample.speed = if sample.speed == 0 {
+                instant
+            } else {
+                (sample.speed.saturating_mul(2).saturating_add(instant)) / 3
+            };
+            sample.at = now;
+            sample.bytes = received;
+        }
+        sample.speed
     }
 
     /// Запасной вариант: читаем размер уже пишущегося файла, если WebView2
     /// не сообщил общий объём (например, сервер не прислал Content-Length).
-    fn poll_download_bytes(&self, app: AppHandle, id: String, path: PathBuf) -> AppResult<()> {
+    fn poll_download_bytes(&self, id: String, path: PathBuf) -> AppResult<()> {
         let state = self.clone();
         std::thread::Builder::new()
             .name("altro-download".into())
@@ -2153,21 +2113,24 @@ impl AppState {
                     .map(|data| {
                         data.downloads
                             .iter()
-                            .any(|item| item.id == id && item.state == "active")
+                            .any(|item| {
+                                item.id == id && item.state == "active" && item.total_bytes.is_none()
+                            })
                     })
                     .unwrap_or(false);
                 if !active {
                     break;
                 }
 
-                let bytes = fs::metadata(&path).map(|info| info.len()).unwrap_or(0);
+                let Ok(info) = fs::metadata(&path) else { continue };
+                let bytes = info.len();
                 let changed = match lock(&state.0.data) {
                     Ok(mut data) => {
                         let index = data.downloads.iter().position(|item| {
                             item.id == id
                                 && item.state == "active"
                                 && item.total_bytes.is_none()
-                                && item.received_bytes != bytes
+                                && item.received_bytes < bytes
                         });
                         if let Some(index) = index {
                             let speed = Self::record_download_speed(&mut data, &id, bytes);
@@ -2182,16 +2145,15 @@ impl AppState {
                     Err(_) => false,
                 };
                 if changed {
-                    state.schedule_emit(app.clone());
+                    state.schedule_update(Update::Downloads);
                 }
             })?;
         Ok(())
     }
 
-    #[cfg_attr(windows, allow(dead_code))]
+    #[cfg(not(windows))]
     fn finish_download(
         &self,
-        app: AppHandle,
         url: &str,
         path: Option<&Path>,
         success: bool,
@@ -2201,7 +2163,7 @@ impl AppState {
             .map(|value| value.to_string_lossy().into_owned())
             .unwrap_or_default();
         if self.apply_finish_download(url, &path, path_buf.as_deref(), success)? {
-            self.schedule_emit(app);
+            self.schedule_update(Update::Downloads);
             self.save_store()?;
         }
         Ok(())
@@ -2211,12 +2173,11 @@ impl AppState {
     /// поэтому путь и успех берём из самой `DownloadOperation`.
     pub fn finish_download_operation(
         &self,
-        app: AppHandle,
         path: &str,
         success: bool,
     ) -> AppResult<()> {
         if self.apply_finish_download_by_path(path, success)? {
-            self.schedule_emit(app);
+            self.schedule_update(Update::Downloads);
             self.save_store()?;
         }
         Ok(())
@@ -2226,12 +2187,11 @@ impl AppState {
     /// Пауза и отмена уже выставили своё состояние — их не перетираем.
     pub fn finish_download_interrupted(
         &self,
-        app: AppHandle,
         path: &str,
         can_resume: bool,
     ) -> AppResult<()> {
         if self.apply_download_interrupted_by_path(path, can_resume)? {
-            self.schedule_emit(app);
+            self.schedule_update(Update::Downloads);
             self.save_store()?;
         }
         Ok(())
@@ -2297,7 +2257,7 @@ impl AppState {
         Ok(true)
     }
 
-    #[cfg_attr(windows, allow(dead_code))]
+    #[cfg(any(not(windows), test))]
     fn apply_finish_download(
         &self,
         url: &str,
@@ -2335,7 +2295,6 @@ impl AppState {
     /// флаги_back/forward приходят из самого WebView2.
     pub fn navigation_changed(
         &self,
-        app: AppHandle,
         id: &str,
         url: &str,
         can_back: bool,
@@ -2343,9 +2302,9 @@ impl AppState {
     ) -> AppResult<()> {
         self.apply_navigation(id, url, can_back, can_forward)?;
         if is_web_url(url) {
-            self.maybe_refresh_bookmark_icon(app.clone(), url);
+            self.maybe_refresh_bookmark_icon(url);
         }
-        self.schedule_emit(app);
+        self.schedule_emit();
         // Адрес вкладки и история входят в сессию: запись отложена на общий дебаунс.
         self.schedule_save();
         Ok(())
@@ -2490,8 +2449,12 @@ impl AppState {
         {
             return;
         }
-        if let Ok(mut dirty) = self.0.save_dirty_since.lock() {
-            *dirty = Some(Instant::now());
+        if let Ok(mut pending) = self.0.pending.lock() {
+            let first = pending.save_at.is_none();
+            pending.save_at = Some(Instant::now() + SAVE_DEBOUNCE);
+            if first {
+                self.0.wake_worker.notify_one();
+            }
         }
     }
 
@@ -2506,7 +2469,7 @@ impl AppState {
         let _write = lock(&self.0.store_io)?;
         // Снимок сессии берём под одной блокировкой, чтобы порядок вкладок
         // и активная вкладка в файле всегда соответствовали друг другу.
-        let json = {
+        let store = {
             let data = lock(&self.0.data)?;
             let tabs = data
                 .tabs
@@ -2531,7 +2494,7 @@ impl AppState {
                 .filter(|tab| tab.pinned)
                 .cloned()
                 .collect::<Vec<_>>();
-            serde_json::to_string_pretty(&PersistedStore {
+            PersistedStore {
                 zoom: data.zoom.clone(),
                 history: data.history.clone(),
                 bookmarks: data.bookmarks.clone(),
@@ -2543,8 +2506,10 @@ impl AppState {
                 active_tab_id: active,
                 // Совместимость со старыми сборками: они знали только этот список.
                 pinned_tabs,
-            })?
+            }
         };
+        // Сериализация большого кэша иконок не должна блокировать работу с вкладками.
+        let json = serde_json::to_string(&store)?;
 
         let unchanged = {
             let saved = lock(&self.0.last_saved)?;
@@ -2574,38 +2539,35 @@ impl AppState {
         let items = {
             let mut data = lock(&self.0.data)?;
             let active_id = data.active_id.clone();
-            let mut items = Vec::with_capacity(data.tabs.len());
-            for tab in data.tabs.iter_mut() {
-                let is_active = Some(&tab.meta.id) == active_id.as_ref();
-                let mut wake = false;
-                if is_active {
+            let mut items = Vec::new();
+            for tab in &mut data.tabs {
+                let Some(webview) = &tab.webview else { continue };
+                let active = Some(&tab.meta.id) == active_id.as_ref();
+                if active {
                     tab.hidden_since = None;
-                    if tab.suspended {
-                        tab.suspended = false;
-                        wake = true;
-                    }
-                } else if tab.webview.is_some() && tab.hidden_since.is_none() {
+                } else if tab.hidden_since.is_some() {
+                    // Уже скрыт. Не отправляем повторные команды каждому фоновому WebView.
+                    continue;
+                } else {
                     tab.hidden_since = Some(Instant::now());
                 }
-                if let Some(webview) = tab.webview.clone() {
-                    items.push((tab.meta.id.clone(), webview, is_active && tab.meta.load_error.is_none(), wake));
-                }
+                let wake = active && std::mem::take(&mut tab.suspended);
+                items.push((webview.clone(), active && tab.meta.load_error.is_none(), wake));
             }
             items
         };
 
-        let active_has_webview = items.iter().any(|(_, _, is_active, _)| *is_active);
+        let active_has_webview = items.iter().any(|(_, is_active, _)| *is_active);
 
-        for (_, webview, is_active, wake) in items {
+        for (webview, is_active, wake) in items {
             if is_active {
                 webview.show()?;
-                webview_tweaks::restore_memory(&webview);
-                webview.set_focus()?;
                 if wake {
-                    // Не даём ошибке Resume сломать переключение вкладок:
-                    // show() и сам по себе будит WebView2.
                     webview_tweaks::resume(&webview);
+                } else {
+                    webview_tweaks::restore_memory(&webview);
                 }
+                webview.set_focus()?;
             } else {
                 webview.hide()?;
                 webview_tweaks::lower_memory(&webview);
@@ -2787,7 +2749,7 @@ mod tests {
     use std::{
         fs,
         path::Path,
-        time::{Duration, Instant},
+        time::Instant,
     };
     use tauri::Url;
 
@@ -2811,6 +2773,62 @@ mod tests {
             started_at: 0,
             finished_at: None,
         }
+    }
+
+    #[test]
+    fn updates_share_a_deadline_without_postponing_session_save() {
+        use super::{Pending, Update, UPDATE_DELAY};
+        let mut pending = Pending::default();
+        assert_eq!(pending.next_deadline(), None);
+        pending.queue(Update::Downloads);
+        let first = pending.next_deadline().unwrap();
+        let save = first + SAVE_DEBOUNCE;
+        pending.save_at = Some(save);
+        pending.queue(Update::Browser);
+        pending.queue(Update::Downloads);
+        assert_eq!(pending.next_deadline(), Some(first));
+        assert_eq!(pending.take_due(first - UPDATE_DELAY), (None, false));
+        assert_eq!(pending.take_due(first), (Some(Update::Browser), false));
+        assert_eq!(pending.next_deadline(), Some(save));
+        assert_eq!(pending.take_due(save), (None, true));
+        assert_eq!(pending.next_deadline(), None);
+    }
+
+    #[test]
+    fn download_progress_omits_unrelated_browser_data() {
+        let state = AppState::new();
+        state.create_tab().unwrap();
+        {
+            let mut data = lock(&state.0.data).unwrap();
+            data.downloads.push(test_download("d-1", "active.bin", "active"));
+            data.downloads.push(test_download("d-2", "done.bin", "completed"));
+            data.favicons.insert("example.com".into(), "x".repeat(8192));
+        }
+        let full = state.snapshot().unwrap();
+        state.update_download_progress("active.bin", "", 25, 100).unwrap();
+        let progress = state.download_snapshot().unwrap();
+        assert!(progress.sequence > full.sequence);
+        assert_eq!(progress.downloads[0].progress, Some(25.0));
+        assert_eq!(state.active_download_paths().unwrap(), vec!["active.bin"]);
+        let json = serde_json::to_value(progress).unwrap();
+        assert_eq!(json.as_object().unwrap().len(), 2);
+        assert!(json.get("sequence").is_some() && json.get("downloads").is_some());
+        assert_eq!(lock(&state.0.pending).unwrap().update.unwrap().1, super::Update::Downloads);
+    }
+
+    #[test]
+    fn bulk_close_preserves_left_tabs_and_clears_last_private_zoom() {
+        let state = AppState::new();
+        let left = state.create_tab().unwrap();
+        let target = state.create_tab().unwrap();
+        let private = state.create_private_tab().unwrap();
+        state.site_zoom(&private.id, "https://example.com", Some(1.5)).unwrap();
+        assert!(state.close_tabs_to_right(&target.id).unwrap());
+        let data = lock(&state.0.data).unwrap();
+        assert!(data.private_zoom.is_empty());
+        assert_eq!(data.tabs.len(), 2);
+        assert_eq!(data.tabs[0].meta.id, left.id);
+        assert_eq!(data.active_id.as_ref(), Some(&target.id));
     }
 
     #[test]
@@ -3401,12 +3419,19 @@ mod tests {
         *lock(&state.0.store_path).unwrap() = Some(path.clone());
 
         let tab = state.create_tab().unwrap();
-        state.save_if_due();
-        // Сразу после изменения файла ещё нет: запись отложена.
+        let mut pending = lock(&state.0.pending).unwrap();
+        let first = pending.save_at.unwrap();
+        assert!(!pending.take_due(first - SAVE_DEBOUNCE).1);
         assert!(!path.exists());
-
-        std::thread::sleep(SAVE_DEBOUNCE + Duration::from_millis(150));
-        state.save_if_due();
+        drop(pending);
+        state.schedule_save();
+        let mut pending = lock(&state.0.pending).unwrap();
+        let due = pending.save_at.unwrap();
+        assert!(due >= first);
+        assert!(pending.take_due(due).1);
+        assert!(pending.next_deadline().is_none());
+        drop(pending);
+        state.save_store().unwrap();
         let saved: PersistedStore =
             serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(saved.tabs.len(), 1);
@@ -3526,6 +3551,10 @@ mod tests {
 
         let found = state.suggest("site", 6).unwrap();
         assert_eq!(found.len(), 6);
+        let all = state.suggest("site", usize::MAX).unwrap();
+        for (item, expected) in found.iter().zip(all) {
+            assert_eq!(item.url, expected.url);
+        }
         let bookmarks = state.suggest("bookmark", 6).unwrap();
         assert_eq!(bookmarks.len(), 1);
         assert!(bookmarks[0].bookmark);

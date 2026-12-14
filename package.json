@@ -1,7 +1,7 @@
 {
   "name": "altro-browser",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.2",
   "type": "module",
   "description": "Altro Browser — минималистичный браузер на Tauri + Rust",
   "scripts": {
@@ -10,14 +10,14 @@
     "tauri:cli": "tauri",
     "tauri:build": "node scripts/tauri-build.mjs build",
     "installer:windows": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File installer/windows/build.ps1",
+    "release:windows": "node scripts/release-windows.mjs",
     "preview": "vite preview",
     "tauri": "node scripts/tauri-build.mjs"
   },
   "dependencies": {
     "@preact/signals": "^2.0.0",
     "@tauri-apps/api": "^2.13.0",
-    "@tauri-apps/plugin-process": "^2.0.0",
-    "@tauri-apps/plugin-updater": "^2.0.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "preact": "^10.24.0"
   },
   "devDependencies": {
