@@ -1,6 +1,10 @@
-import { applyTheme, clearHistory, history, paletteOpen, theme } from "../../store/app";
+import { invoke } from "@tauri-apps/api/core";
+import { applySnapshot, applyTheme, clearHistory, extensionNames, historyTotal, paletteOpen, searchEngine, theme } from "../../store/app";
 import { checkForUpdates, runningVersion, updatePhase, updateStatusText } from "../../updater";
 import { Icon } from "../ui/Icon";
+import { showImport } from "../Welcome";
+import { isDesktop, type BrowserSnapshot } from "../../ipc/bridge";
+import { BookmarkImport } from "./BookmarkImport";
 import { ShieldSettings } from "../Shield/Shield";
 
 const hotkeys = [
@@ -58,21 +62,45 @@ export function SettingsPage() {
 
         <section class="settings-section">
           <h2>Данные</h2>
+          {isDesktop && <div class="settings-row">
+            <span><strong>Перенос из другого браузера</strong>
+              <small>Закладки, вкладки, история, загрузки и настройки</small></span>
+            <button type="button" class="secondary-btn" onClick={() => void showImport(false)}>Перенести</button>
+          </div>}
+          <BookmarkImport />
           <div class="settings-row">
             <span>
               <strong>История посещений</strong>
-              <small>Записей на устройстве — {history.value.length}</small>
+              <small>Записей на устройстве — {historyTotal.value}</small>
             </span>
-            <button class="secondary-btn" type="button" disabled={!history.value.length} onClick={clearHistory}>
+            <button class="secondary-btn" type="button" disabled={!historyTotal.value} onClick={clearHistory}>
               Очистить
             </button>
           </div>
           <div class="settings-row">
             <span>
               <strong>Поисковая система</strong>
-              <small>Google · по умолчанию</small>
+              <small>Для адресной строки и новой вкладки</small>
             </span>
+            {isDesktop ? <select class="engine-select" aria-label="Поисковая система" value={searchEngine.value}
+              onChange={event => void invoke<BrowserSnapshot>("set_search_engine", {
+                engine: event.currentTarget.value,
+              }).then(applySnapshot)}>
+              {["Google", "Yandex", "Bing", "DuckDuckGo", "Brave", "Yahoo", "Ecosia"].map(id =>
+                <option key={id} value={id}>{id === "Yandex" ? "Яндекс" : id}</option>)}
+            </select> : "Google"}
           </div>
+          {extensionNames.value.length > 0 && <div class="settings-row">
+            <details class="extension-list">
+              <summary>Список расширений · {extensionNames.value.length}</summary>
+              <p>Сохранены только названия. Расширения не установлены.</p>
+              <ul>{extensionNames.value.map(name => <li key={name}>{name}</li>)}</ul>
+            </details>
+            <button type="button" class="secondary-btn"
+              onClick={() => void invoke<BrowserSnapshot>("clear_extension_names").then(applySnapshot)}>
+              Убрать список
+            </button>
+          </div>}
         </section>
 
         <section class="settings-section">

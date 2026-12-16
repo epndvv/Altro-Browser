@@ -1,4 +1,5 @@
 mod commands;
+mod migration;
 mod diagnostics;
 #[cfg(windows)]
 mod page_controls;
@@ -112,6 +113,12 @@ pub fn run() {
             commands::history_remove,
             commands::bookmark_toggle,
             commands::bookmark_save,
+            commands::bookmarks_import,
+            commands::set_search_engine,
+            commands::clear_extension_names,
+            migration::import_sources,
+            migration::import_profile,
+            migration::finish_welcome,
             commands::bookmark_remove,
             commands::downloads_clear,
             commands::downloads_remove,

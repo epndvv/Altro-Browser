@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import appIcon from "../../../app-icon-128.png";
 import {
   bookmarks,
@@ -41,6 +41,24 @@ export function NewTab() {
   const titleRef = useRef<HTMLInputElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const saved = bookmarks.value;
+  const [folder, setFolder] = useState<string[]>([]);
+  const [limit, setLimit] = useState(120);
+  const { folders, links } = useMemo(() => {
+    const children = new Set<string>();
+    const links: Bookmark[] = [];
+    for (const item of saved) {
+      const path = item.folder ?? [];
+      if (!folder.every((name, i) => path[i] === name)) continue;
+      if (path.length > folder.length) children.add(path[folder.length]);
+      else links.push(item);
+    }
+    return { folders: [...children], links };
+  }, [saved, folder]);
+
+  function browse(path: string[]) {
+    setFolder(path);
+    setLimit(120);
+  }
 
   const search = useSearchSuggest({
     value,
@@ -162,9 +180,27 @@ export function NewTab() {
           </form>
 
           <section class="newtab-bookmarks" aria-label="Закладки">
-            <h2 class="newtab-bookmarks-title">Закладки</h2>
+            {folder.length ? (
+              <nav class="bookmark-path" aria-label="Папка закладок">
+                <button type="button" onClick={() => browse([])}>Закладки</button>
+                {folder.map((name, i) => (
+                  <button type="button" key={i} title={name} onClick={() => browse(folder.slice(0, i + 1))}>
+                    › {name}
+                  </button>
+                ))}
+              </nav>
+            ) : <h2 class="newtab-bookmarks-title">Закладки</h2>}
             <div class="bookmark-grid">
-              {saved.map((item) => (
+              {folders.map(name => (
+                <div class="bookmark-tile" key={`folder-${name}`}>
+                  <button type="button" class="bookmark-tile-open" title={name}
+                    onClick={() => browse([...folder, name])}>
+                    <span class="bookmark-tile-mark"><Icon name="folder" size={22} /></span>
+                    <span class="bookmark-tile-title">{name}</span>
+                  </button>
+                </div>
+              ))}
+              {links.slice(0, limit).map((item) => (
                 <div
                   key={item.id}
                   class="bookmark-tile"
@@ -197,14 +233,16 @@ export function NewTab() {
                   </button>
                 </div>
               ))}
-              <button
+              {folder.length === 0 && <button
                 class="bookmark-tile bookmark-tile-add"
                 type="button"
                 onClick={() => openDialog()}
               >
                 <span class="bookmark-tile-add-label">+ Добавить</span>
-              </button>
+              </button>}
             </div>
+            {links.length > limit && <button class="secondary-btn" type="button"
+              onClick={() => setLimit(limit + 120)}>Показать ещё · {links.length - limit}</button>}
           </section>
         </div>
       </main>

@@ -421,6 +421,31 @@ pub async fn bookmark_save(
 }
 
 #[tauri::command]
+pub async fn bookmarks_import(
+    state: State<'_, AppState>,
+    entries: Vec<crate::migration::Link>,
+    as_tabs: bool,
+) -> AppResult<(BrowserSnapshot, usize)> {
+    let added = state.import_links(entries, as_tabs)?;
+    Ok((state.snapshot()?, added))
+}
+
+#[tauri::command]
+pub async fn set_search_engine(
+    state: State<'_, AppState>,
+    engine: crate::models::SearchEngine,
+) -> AppResult<BrowserSnapshot> {
+    state.set_search_engine(engine)?;
+    state.snapshot()
+}
+
+#[tauri::command]
+pub async fn clear_extension_names(state: State<'_, AppState>) -> AppResult<BrowserSnapshot> {
+    state.clear_extension_names()?;
+    state.snapshot()
+}
+
+#[tauri::command]
 pub async fn bookmark_remove(
     state: State<'_, AppState>,
     id: String,

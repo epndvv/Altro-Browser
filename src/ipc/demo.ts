@@ -51,7 +51,6 @@ function demoVisit(url: string, title: string): void {
     visitedAt: now,
     visitCount: 1,
   });
-  if (demoHistory.length > 500) demoHistory.shift();
 }
 
 function demoSuggestionHost(url: string): string {
@@ -302,6 +301,28 @@ export const demoIpc: BrowserIpc = {
       });
     }
     return demoSnapshot();
+  },
+  async bookmarksImport(entries, asTabs) {
+    if (asTabs) {
+      const before = demo.length;
+      const seen = new Set(demo.map(t => t.url));
+      for (const [title, url] of entries) {
+        if (seen.has(url)) continue;
+        seen.add(url);
+        demo.push({ id: `tab-${++demoNextId}`, title, url, pinned: false, favicon: null,
+          loading: false, canBack: false, canForward: false });
+      }
+      return [demoSnapshot(), demo.length - before];
+    }
+    const seen = new Set(demoBookmarks.map(item => JSON.stringify([item.url, item.folder ?? []])));
+    const before = demoBookmarks.length;
+    for (const [title, url, folder] of entries) {
+      const key = JSON.stringify([url, folder]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      demoBookmarks.push({ id: `b-${++demoNextId}`, title, url, folder, favicon: null });
+    }
+    return [demoSnapshot(), demoBookmarks.length - before];
   },
   async bookmarkSave(input) {
     const { title, url } = demoBookmarkFields(input);

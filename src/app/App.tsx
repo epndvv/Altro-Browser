@@ -1,4 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
+import { Welcome, sources, showImport } from "../components/Welcome";
 import { useEffect } from "preact/hooks";
 import { BrowserMenu } from "../components/BrowserMenu/BrowserMenu";
 import { CommandPalette } from "../components/CommandPalette/CommandPalette";
@@ -78,6 +79,7 @@ type ShortcutAction =
 
 /** Одно место для хоткеев: клавиатура хрома и события из вкладок. */
 function runShortcut(action: ShortcutAction, fromPage = false): void {
+  if (sources.value) return;
   if (shieldOpen.value) {
     shieldOpen.value = false;
     if (action === "escape") return;
@@ -156,6 +158,7 @@ function runShortcut(action: ShortcutAction, fromPage = false): void {
 }
 
 export function App() {
+  useEffect(() => { if (isDesktop) void showImport(true); }, []);
   useEffect(() => {
     applyTheme(theme.value);
 
@@ -261,6 +264,7 @@ export function App() {
   }, []);
 
   const overlayOpen =
+    !!sources.value ||
     shieldOpen.value ||
     historyClearOpen.value ||
     paletteOpen.value ||
@@ -380,6 +384,7 @@ export function App() {
       <DownloadsBubble />
       {shieldOpen.value && <ShieldMenu />}
       <UpdateNotice />
+      {sources.value && <Welcome profiles={sources.value} />}
       {historyClearOpen.value && (
         <ConfirmDialog
           title="Очистить всю историю?"

@@ -1,11 +1,14 @@
+mod import;
 use crate::{
+    migration::{ImportData, ImportReport},
+    models::SearchEngine,
     diagnostics,
     error::{AppError, AppResult},
     icon_fetch::{self, FetchedIcon},
     models::{Bookmark, BrowserSnapshot, DownloadEntry, DownloadSnapshot, HistoryEntry, Suggestion, TabMeta},
     tab_sleep::{self, AudioState, FormState, SleepFacts},
     url::{
-        canonical_internal_url, host_of_url, normalize_bookmark_url, normalize_input, NavTarget,
+        canonical_internal_url, host_of_url, normalize_bookmark_url, normalize_with_engine, NavTarget,
     },
     webview_tweaks,
 };
@@ -32,8 +35,8 @@ const CHROME_H: f64 = 84.0;
 const UPDATE_EVENT: &str = "tab://updated";
 /// Хром receives shortcut names from tab WebViews, which have no IPC access.
 pub const HOTKEY_EVENT: &str = "altro://hotkey";
-const HISTORY_LIMIT: usize = 500;
-const DOWNLOAD_LIMIT: usize = 100;
+// Keep routine IPC updates small. The history page gets the complete journal.
+const RECENT_HISTORY: usize = 500;
 /// Кэш иконок по домену. Ограничение не даёт store расти бесконечно.
 const FAVICON_LIMIT: usize = 256;
 const STORE_FILE: &str = "altro-store.json";
@@ -269,6 +272,7 @@ fn public_host_block_reason(host: &str) -> Option<NavigationBlock> {
 /// Добавляет визит. Повторные загрузки одного адреса увеличивают счётчик,
 /// а не создают запись на каждый `SourceChanged`.
 fn push_visit(data: &mut Data, url: &str, title: &str) -> bool {
+    data.suggestions = None;
     let now = unix_seconds();
     if data.history.last().map(|entry| entry.url.as_str()) == Some(url) {
         if let Some(entry) = data.history.last_mut() {
@@ -289,9 +293,6 @@ fn push_visit(data: &mut Data, url: &str, title: &str) -> bool {
         visited_at: now,
         visit_count: 1,
     });
-    if data.history.len() > HISTORY_LIMIT {
-        data.history.remove(0);
-    }
     true
 }
 
@@ -326,6 +327,10 @@ struct DownloadSample {
 }
 
 struct Data {
+    // Keep an index for subsequent keystrokes instead of parsing every URL again.
+    suggestions: Option<Arc<Vec<(String, Suggestion)>>>,
+    search_engine: SearchEngine,
+    extension_names: Vec<String>,
     zoom: HashMap<String, f64>,
     private_zoom: HashMap<String, f64>,
     tabs: Vec<BrowserTab>,
@@ -362,6 +367,8 @@ struct PersistedTab {
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct PersistedStore {
+    search_engine: SearchEngine,
+    extension_names: Vec<String>,
     zoom: HashMap<String, f64>,
     history: Vec<HistoryEntry>,
     bookmarks: Vec<Bookmark>,
@@ -520,6 +527,9 @@ impl Default for AppState {
     fn default() -> Self {
         Self(Arc::new(Inner {
             data: Mutex::new(Data {
+                suggestions: None,
+                search_engine: SearchEngine::default(),
+                extension_names: vec![],
                 zoom: HashMap::new(),
                 private_zoom: HashMap::new(),
                 tabs: Vec::new(),
@@ -571,6 +581,10 @@ impl AppState {
             }
         }
 
+        if !path.exists() && !directory.join("welcome-done").exists() {
+            // A read-only profile must still be able to start.
+            let _ = fs::write(directory.join("welcome-pending"), []);
+        }
         let persisted = if path.exists() {
             match fs::read_to_string(&path)
                 .ok()
@@ -707,10 +721,13 @@ impl AppState {
 
         let mut data = lock(&self.0.data)?;
         data.tabs = tabs;
+        data.search_engine = persisted.search_engine;
+        data.extension_names = persisted.extension_names;
         data.zoom = persisted.zoom;
         data.active_id = active_id;
         data.next_id = next_id;
         data.history = persisted.history;
+        data.suggestions = None;
         data.bookmarks = persisted.bookmarks;
         data.favicons = persisted.favicons;
         // Незавершённые загрузки после перезапуска уже неактуальны.
@@ -794,11 +811,17 @@ impl AppState {
 
     pub fn snapshot(&self) -> AppResult<BrowserSnapshot> {
         let data = lock(&self.0.data)?;
+        let show_all = data.tabs.iter().any(|t| Some(&t.meta.id) == data.active_id.as_ref()
+            && t.meta.url == "altro://history");
+        let start = if show_all { 0 } else { data.history.len().saturating_sub(RECENT_HISTORY) };
         Ok(BrowserSnapshot {
+            search_engine: data.search_engine,
+            extension_names: data.extension_names.clone(),
+            history_total: data.history.len(),
             sequence: self.0.sequence.fetch_add(1, Ordering::Relaxed) + 1,
             tabs: data.tabs.iter().map(|tab| tab.meta.clone()).collect(),
             active_tab_id: data.active_id.clone(),
-            history: data.history.clone(),
+            history: data.history[start..].to_vec(),
             bookmarks: data.bookmarks.clone(),
             downloads: data.downloads.clone(),
             favicons: data.favicons.clone(),
@@ -816,13 +839,7 @@ impl AppState {
     /// Подсказки для адресной строки и поиска на новой вкладке.
     /// История и закладки сводятся по URL: частота — сумма визитов,
     /// свежесть — последний визит. Приоритет отдаём началу домена.
-    pub fn suggest(&self, query: &str, limit: usize) -> AppResult<Vec<Suggestion>> {
-        let needle = query.trim().to_lowercase();
-        if needle.is_empty() || limit == 0 {
-            return Ok(Vec::new());
-        }
-
-        let data = lock(&self.0.data)?;
+    fn suggestion_index(data: &Data) -> Vec<(String, Suggestion)> {
         let mut merged = HashMap::with_capacity(data.history.len() + data.bookmarks.len());
 
         for entry in &data.history {
@@ -869,23 +886,34 @@ impl AppState {
             }
         }
 
-        drop(data);
-
-        let mut matches = merged
+        merged
             .into_values()
-            .filter(|item| {
-                item.host.contains(&needle)
-                    || item.url.to_lowercase().contains(&needle)
-                    || item.title.to_lowercase().contains(&needle)
-            })
-            .map(|item| {
+            .map(|item| (format!("{}\n{}", item.url, item.title).to_lowercase(), item))
+            .collect()
+    }
+
+    pub fn suggest(&self, query: &str, limit: usize) -> AppResult<Vec<Suggestion>> {
+        let needle = query.trim().to_lowercase();
+        if needle.is_empty() || limit == 0 {
+            return Ok(Vec::new());
+        }
+        let index = {
+            let mut data = lock(&self.0.data)?;
+            if data.suggestions.is_none() {
+                data.suggestions = Some(Arc::new(Self::suggestion_index(&data)));
+            }
+            Arc::clone(data.suggestions.as_ref().unwrap())
+        };
+        let mut matches = index.iter()
+            .filter(|(text, item)| text.contains(&needle) || item.host.contains(&needle))
+            .map(|(_, item)| {
                 let domain_start = item.host.starts_with(&needle)
                     || format!("www.{}", item.host).starts_with(&needle);
                 (domain_start, item)
             })
             .collect::<Vec<_>>();
 
-        let rank = |(prefix_a, a): &(bool, Suggestion), (prefix_b, b): &(bool, Suggestion)| {
+        let rank = |(prefix_a, a): &(bool, &Suggestion), (prefix_b, b): &(bool, &Suggestion)| {
             prefix_b
                 .cmp(prefix_a)
                 .then_with(|| b.visit_count.cmp(&a.visit_count))
@@ -899,7 +927,7 @@ impl AppState {
             matches.truncate(limit);
         }
         matches.sort_unstable_by(rank);
-        Ok(matches.into_iter().map(|(_, item)| item).collect())
+        Ok(matches.into_iter().map(|(_, item)| item.clone()).collect())
     }
 
     /// Восстанавливает сессию после создания окна. WebView получает только
@@ -1140,7 +1168,7 @@ impl AppState {
     }
 
     pub fn navigate(&self, app: AppHandle, id: &str, input: &str) -> AppResult<()> {
-        let target = normalize_input(input);
+        let target = normalize_with_engine(input, lock(&self.0.data)?.search_engine);
 
         {
             let mut data = lock(&self.0.data)?;
@@ -1385,12 +1413,18 @@ impl AppState {
     }
 
     pub fn clear_history(&self) -> AppResult<()> {
-        lock(&self.0.data)?.history.clear();
+        let mut data = lock(&self.0.data)?;
+        data.history.clear();
+        data.suggestions = None;
+        drop(data);
         self.save_store()
     }
 
     pub fn remove_history_entry(&self, id: &str) -> AppResult<()> {
-        lock(&self.0.data)?.history.retain(|entry| entry.id != id);
+        let mut data = lock(&self.0.data)?;
+        data.history.retain(|entry| entry.id != id);
+        data.suggestions = None;
+        drop(data);
         self.save_store()
     }
 
@@ -1573,6 +1607,7 @@ impl AppState {
 
         let added = {
             let mut data = lock(&self.0.data)?;
+            data.suggestions = None;
             if let Some(index) = data
                 .bookmarks
                 .iter()
@@ -1588,6 +1623,7 @@ impl AppState {
                     .and_then(icon_fetch::data_url_dimensions)
                     .unwrap_or((None, None));
                 data.bookmarks.push(Bookmark {
+                    folder: vec![],
                     id: bookmark_id,
                     title,
                     url,
@@ -1609,6 +1645,7 @@ impl AppState {
 
         {
             let mut data = lock(&self.0.data)?;
+            data.suggestions = None;
             if let Some(id) = id {
                 let index = data
                     .bookmarks
@@ -1619,7 +1656,8 @@ impl AppState {
                     .bookmarks
                     .iter()
                     .enumerate()
-                    .any(|(other, bookmark)| other != index && bookmark.url == url)
+                    .any(|(other, bookmark)| other != index && bookmark.url == url
+                        && bookmark.folder == data.bookmarks[index].folder)
                 {
                     return Err(AppError::new("Такая закладка уже есть"));
                 }
@@ -1661,6 +1699,7 @@ impl AppState {
                 data.next_record_id += 1;
                 let bookmark_id = format!("b-{}", data.next_record_id);
                 data.bookmarks.push(Bookmark {
+                    folder: vec![],
                     id: bookmark_id,
                     title: if title.is_empty() {
                         host_of_url(&url)
@@ -1678,6 +1717,16 @@ impl AppState {
         Ok(url)
     }
 
+    pub fn set_search_engine(&self, engine: SearchEngine) -> AppResult<()> {
+        lock(&self.0.data)?.search_engine = engine;
+        self.save_store()
+    }
+
+    pub fn clear_extension_names(&self) -> AppResult<()> {
+        lock(&self.0.data)?.extension_names.clear();
+        self.save_store()
+    }
+
     pub fn remove_bookmark(&self, id: &str) -> AppResult<()> {
         {
             let mut data = lock(&self.0.data)?;
@@ -1685,6 +1734,7 @@ impl AppState {
                 return Ok(());
             };
             data.bookmarks.remove(index);
+            data.suggestions = None;
         }
         self.save_store()
     }
@@ -2050,10 +2100,6 @@ impl AppState {
                 started_at: unix_seconds(),
                 finished_at: None,
             });
-            if data.downloads.len() > DOWNLOAD_LIMIT {
-                let removed = data.downloads.remove(0);
-                data.download_samples.remove(&removed.id);
-            }
             (id, destination)
         };
 
@@ -2492,6 +2538,7 @@ impl AppState {
             let private = tab.meta.private;
 
             if !private {
+                data.suggestions = None;
                 if let Some(entry) = data.history.iter_mut().rev().find(|entry| entry.url == url) {
                     entry.title = title.to_string();
                 }
@@ -2537,43 +2584,53 @@ impl AppState {
         // и активная вкладка в файле всегда соответствовали друг другу.
         let store = {
             let data = lock(&self.0.data)?;
-            let tabs = data
-                .tabs
-                .iter()
-                .filter(|tab| !tab.meta.private)
-                .map(|tab| PersistedTab {
-                    id: tab.meta.id.clone(),
-                    title: tab.meta.title.clone(),
-                    url: tab.meta.url.clone(),
-                    favicon: tab.meta.favicon.clone(),
-                    pinned: tab.meta.pinned,
-                    private: false,
-                })
-                .collect::<Vec<_>>();
-            let active = data
-                .active_id
-                .as_ref()
-                .filter(|id| tabs.iter().any(|tab| &tab.id == *id))
-                .cloned();
-            let pinned_tabs = tabs
-                .iter()
-                .filter(|tab| tab.pinned)
-                .cloned()
-                .collect::<Vec<_>>();
-            PersistedStore {
-                zoom: data.zoom.clone(),
-                history: data.history.clone(),
-                bookmarks: data.bookmarks.clone(),
-                downloads: data.downloads.clone(),
-                favicons: data.favicons.clone(),
-                next_record_id: data.next_record_id,
-                next_download_id: data.next_download_id,
-                tabs,
-                active_tab_id: active,
-                // Совместимость со старыми сборками: они знали только этот список.
-                pinned_tabs,
-            }
+            Self::persisted(&data)
         };
+        self.write_store(&path, &store)
+    }
+
+    fn persisted(data: &Data) -> PersistedStore {
+        let tabs = data
+            .tabs
+            .iter()
+            .filter(|tab| !tab.meta.private)
+            .map(|tab| PersistedTab {
+                id: tab.meta.id.clone(),
+                title: tab.meta.title.clone(),
+                url: tab.meta.url.clone(),
+                favicon: tab.meta.favicon.clone(),
+                pinned: tab.meta.pinned,
+                private: false,
+            })
+            .collect::<Vec<_>>();
+        let active = data
+            .active_id
+            .as_ref()
+            .filter(|id| tabs.iter().any(|tab| &tab.id == *id))
+            .cloned();
+        let pinned_tabs = tabs
+            .iter()
+            .filter(|tab| tab.pinned)
+            .cloned()
+            .collect::<Vec<_>>();
+        PersistedStore {
+            search_engine: data.search_engine,
+            extension_names: data.extension_names.clone(),
+            zoom: data.zoom.clone(),
+            history: data.history.clone(),
+            bookmarks: data.bookmarks.clone(),
+            downloads: data.downloads.clone(),
+            favicons: data.favicons.clone(),
+            next_record_id: data.next_record_id,
+            next_download_id: data.next_download_id,
+            tabs,
+            active_tab_id: active,
+            // Совместимость со старыми сборками: они знали только этот список.
+            pinned_tabs,
+        }
+    }
+
+    fn write_store(&self, path: &Path, store: &PersistedStore) -> AppResult<()> {
         // Сериализация большого кэша иконок не должна блокировать работу с вкладками.
         let json = serde_json::to_string(&store)?;
 
@@ -2590,7 +2647,7 @@ impl AppState {
         }
         let temporary = path.with_extension(format!("tmp-{}", std::process::id()));
         fs::write(&temporary, json.as_bytes())?;
-        replace_store_file(&temporary, &path)?;
+        replace_store_file(&temporary, path)?;
         *lock(&self.0.last_saved)? = Some(json);
         Ok(())
     }
@@ -3909,6 +3966,19 @@ mod tests {
             state.snapshot().unwrap().bookmarks[0].favicon.as_deref(),
             Some("data:image/png;base64,BBBB")
         );
+    }
+
+    #[test]
+    fn bookmark_import_filters_and_deduplicates() {
+        let state = AppState::new();
+        let rows = vec![
+            ("".to_owned(), "https://EXAMPLE.org".to_owned(), vec![]),
+            ("Duplicate".to_owned(), "https://example.org/".to_owned(), vec![]),
+            ("Unsafe".to_owned(), "javascript:void(0)".to_owned(), vec![]),
+        ];
+        assert_eq!(state.import_links(rows.clone(), false).unwrap(), 1);
+        assert_eq!(state.import_links(rows, false).unwrap(), 0);
+        assert_eq!(state.snapshot().unwrap().bookmarks[0].title, "example.org");
     }
 
     #[test]

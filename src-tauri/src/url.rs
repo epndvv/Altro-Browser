@@ -10,8 +10,7 @@ pub enum NavTarget {
     Web(String),
 }
 
-const SEARCH_URL: &str = "https://www.google.com/search?q=";
-const SEARCH_HOME: &str = "https://www.google.com/";
+use crate::models::SearchEngine;
 
 /// Канонический адрес встроенной страницы. Предыдущую схему `lumen://`
 /// принимаем как алиас для сохранённых сессий и внешних ссылок.
@@ -30,10 +29,24 @@ pub fn canonical_internal_url(value: &str) -> Option<&'static str> {
 }
 
 /// Превращает то, что пользователь набрал, в адрес или поисковый запрос.
+#[cfg(test)]
 pub fn normalize_input(input: &str) -> NavTarget {
+    normalize_with_engine(input, SearchEngine::Google)
+}
+
+pub fn normalize_with_engine(input: &str, engine: SearchEngine) -> NavTarget {
+    let (home, search) = match engine {
+        SearchEngine::Google => ("https://www.google.com/", "search?q="),
+        SearchEngine::Bing => ("https://www.bing.com/", "search?q="),
+        SearchEngine::Yandex => ("https://yandex.ru/", "search/?text="),
+        SearchEngine::DuckDuckGo => ("https://duckduckgo.com/", "?q="),
+        SearchEngine::Brave => ("https://search.brave.com/", "search?q="),
+        SearchEngine::Yahoo => ("https://search.yahoo.com/", "search?p="),
+        SearchEngine::Ecosia => ("https://www.ecosia.org/", "search?q="),
+    };
     let value = input.trim();
     if value.is_empty() {
-        return NavTarget::Web(SEARCH_HOME.to_string());
+        return NavTarget::Web(home.to_string());
     }
 
     if let Some(page) = canonical_internal_url(value) {
@@ -57,7 +70,7 @@ pub fn normalize_input(input: &str) -> NavTarget {
     }
 
     // Всё остальное — поиск.
-    NavTarget::Web(format!("{SEARCH_URL}{}", percent_encode(value)))
+    NavTarget::Web(format!("{home}{search}{}", percent_encode(value)))
 }
 
 /// Адрес закладки: без схемы дополняем https, всё остальное, кроме http(s), запрещено.

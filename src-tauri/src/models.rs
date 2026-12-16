@@ -6,6 +6,9 @@ use std::collections::HashMap;
 #[serde(rename_all = "camelCase")]
 pub struct BrowserSnapshot {
     pub sequence: u64,
+    pub search_engine: SearchEngine,
+    pub history_total: usize,
+    pub extension_names: Vec<String>,
     pub tabs: Vec<TabMeta>,
     pub active_tab_id: Option<String>,
     pub history: Vec<HistoryEntry>,
@@ -81,6 +84,8 @@ pub struct Suggestion {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Bookmark {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folder: Vec<String>,
     pub id: String,
     pub title: String,
     pub url: String,
@@ -92,6 +97,18 @@ pub struct Bookmark {
     pub favicon_width: Option<u32>,
     #[serde(default)]
     pub favicon_height: Option<u32>,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SearchEngine {
+    #[default]
+    Google,
+    Bing,
+    Yandex,
+    DuckDuckGo,
+    Brave,
+    Yahoo,
+    Ecosia,
 }
 
 /// Загрузка, которую видит хром. Процент приходит из WebView2;

@@ -36,6 +36,7 @@ export interface Suggestion {
 }
 
 export interface Bookmark {
+  folder?: string[];
   id: string;
   title: string;
   url: string;
@@ -78,6 +79,9 @@ export interface DownloadEntry {
 
 export interface BrowserSnapshot {
   sequence?: number;
+  searchEngine?: string;
+  extensionNames?: string[];
+  historyTotal?: number;
   tabs: TabMeta[];
   activeTabId: string | null;
   history: HistoryEntry[];
@@ -180,6 +184,10 @@ const desktop = {
 
   bookmarkToggle(id: string): Promise<BrowserSnapshot> {
     return invoke<BrowserSnapshot>("bookmark_toggle", { id });
+  },
+
+  bookmarksImport(entries: [string, string, string[]][], asTabs: boolean): Promise<[BrowserSnapshot, number]> {
+    return invoke<[BrowserSnapshot, number]>("bookmarks_import", { entries, asTabs });
   },
 
   bookmarkSave(input: BookmarkInput): Promise<BrowserSnapshot> {

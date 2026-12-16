@@ -23,6 +23,9 @@ export const activeTab = computed(() =>
 export const canBack = computed(() => activeTab.value?.canBack ?? false);
 export const canForward = computed(() => activeTab.value?.canForward ?? false);
 export const history = computed(() => browser.value.history);
+export const historyTotal = computed(() => browser.value.historyTotal ?? history.value.length);
+export const searchEngine = computed(() => browser.value.searchEngine ?? "Google");
+export const extensionNames = computed(() => browser.value.extensionNames ?? []);
 export const bookmarks = computed(() => browser.value.bookmarks);
 export const downloads = computed(() => browser.value.downloads);
 export const activeDownloadCount = computed(() =>
@@ -74,7 +77,12 @@ function sameRecord(a: object, b: object): boolean {
   const right = b as Record<string, unknown>;
   const keys = Object.keys(left);
   return keys.length === Object.keys(right).length &&
-    keys.every((key) => Object.hasOwn(right, key) && left[key] === right[key]);
+    keys.every((key) => {
+      const a = left[key], b = right[key];
+      if (key === "folder" && Array.isArray(a) && Array.isArray(b))
+        return a.length === b.length && a.every((name, i) => name === b[i]);
+      return Object.hasOwn(right, key) && a === b;
+    });
 }
 
 function reuseItems<T extends StoredItem>(previous: T[], next: T[]): T[] {

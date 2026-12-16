@@ -71,6 +71,17 @@ async function submitAddress(input) {
 }
 const mode = process.argv[2];
 try {
+  // Fresh QA profiles see the import dialog. Skip it before exercising
+  // shortcuts or the shield, without selecting or reading a browser profile.
+  if (['shield', 'page', 'fixture'].includes(mode)) {
+    const pending = await run("window.__TAURI_INTERNALS__.invoke('import_sources',{first:true}).then(value=>value!==null)");
+    if (pending) {
+      await until(() => run("!!document.querySelector('dialog.welcome[open]')"));
+      await run("document.querySelector('dialog.welcome').dispatchEvent(new Event('cancel',{cancelable:true}))");
+      await until(() => run("!document.querySelector('dialog.welcome')"));
+      assert.equal(await run("window.__TAURI_INTERNALS__.invoke('import_sources',{first:true})"), null);
+    }
+  }
   if (mode === 'shield') {
     const url = 'http://altro-qa.test:38943/shield';
     const {activeTabId:id} = await run("window.__TAURI_INTERNALS__.invoke('tab_new',{})");
