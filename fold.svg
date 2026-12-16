@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="11 17 130 105">
+  <title>Altro</title>
+  <defs>
+    <path id="left" d="M16 98 57 27 Q59 23 64 23 H75 L49 69 Q63 66 86 66 L89 77 Q60 77 41 85 L34 98 Z"/>
+    <path id="right" d="M57 27 Q59 23 64 23 H75 L112 98 H90 L62 39 Q60 32 57 27 Z"/>
+    <path id="outline" d="M16 98 57 27 Q59 23 64 23 H75 L112 98 H90 L80 77 Q60 77 41 85 L34 98 Z M49 69 Q61 66 75 66 L63 44 Z"/>
+    <linearGradient id="ice" x1="0" x2=".28" y1="0" y2="1">
+      <stop stop-color="#5576bd"/>
+      <stop offset=".24" stop-color="#a1beff"/>
+      <stop offset=".48" stop-color="#eff5ff"/>
+      <stop offset="1" stop-color="#c1d9ff"/>
+    </linearGradient>
+    <linearGradient id="blue" x1=".15" y1="0" x2=".8" y2="1">
+      <stop stop-color="#b6ceff"/>
+      <stop offset=".32" stop-color="#839fff"/>
+      <stop offset="1" stop-color="#365fe2"/>
+    </linearGradient>
+    <linearGradient id="trace" x1=".25" x2="1" y1="1" y2=".33">
+      <stop stop-color="#6199ff"/>
+      <stop offset=".45" stop-color="#3562e6"/>
+      <stop offset="1" stop-color="#95b9ff"/>
+    </linearGradient>
+  </defs>
+  <g fill="#070e21" stroke="url(#trace)" stroke-width=".19" fill-rule="evenodd">
+    <use href="#outline" transform="translate(24.30 18.54)" opacity="0.14"/>
+    <use href="#outline" transform="translate(22.95 17.51)" opacity="0.19"/>
+    <use href="#outline" transform="translate(21.60 16.48)" opacity="0.24"/>
+    <use href="#outline" transform="translate(20.25 15.45)" opacity="0.29"/>
+    <use href="#outline" transform="translate(18.90 14.42)" opacity="0.33"/>
+    <use href="#outline" transform="translate(17.55 13.39)" opacity="0.38"/>
+    <use href="#outline" transform="translate(16.20 12.36)" opacity="0.43"/>
+    <use href="#outline" transform="translate(14.85 11.33)" opacity="0.48"/>
+    <use href="#outline" transform="translate(13.50 10.30)" opacity="0.52"/>
+    <use href="#outline" transform="translate(12.15 9.27)" opacity="0.57"/>
+    <use href="#outline" transform="translate(10.80 8.24)" opacity="0.62"/>
+    <use href="#outline" transform="translate(9.45 7.21)" opacity="0.67"/>
+    <use href="#outline" transform="translate(8.10 6.18)" opacity="0.71"/>
+    <use href="#outline" transform="translate(6.75 5.15)" opacity="0.76"/>
+    <use href="#outline" transform="translate(5.40 4.12)" opacity="0.81"/>
+    <use href="#outline" transform="translate(4.05 3.09)" opacity="0.86"/>
+    <use href="#outline" transform="translate(2.70 2.06)" opacity="0.90"/>
+    <use href="#outline" transform="translate(1.35 1.03)" opacity="0.95"/>
+  </g>
+  <use href="#left" fill="url(#ice)"/>
+  <use href="#right" fill="url(#blue)"/>
+</svg>
