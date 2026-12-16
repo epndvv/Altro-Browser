@@ -224,6 +224,15 @@ export function App() {
       }
     };
 
+    // Page webviews handle side buttons natively. The shell has its own history,
+    // so route clicks over browser controls to the active tab instead.
+    const onAuxClick = (event: MouseEvent) => {
+      if (event.defaultPrevented || (event.button !== 3 && event.button !== 4)) return;
+      event.preventDefault();
+      if (event.button === 3) void navBack();
+      else void navForward();
+    };
+    window.addEventListener("auxclick", onAuxClick, true);
     window.addEventListener("keydown", onKeyDown);
 
     let disposed = false;
@@ -240,6 +249,7 @@ export function App() {
     return () => {
       disposed = true;
       window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("auxclick", onAuxClick, true);
       unlisten?.();
     };
   }, []);

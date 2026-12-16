@@ -245,7 +245,6 @@ body.tab-dragging {
   height: 16px;
   display: grid;
   place-items: center;
-  border-radius: 4px;
   color: var(--text);
   font-size: 11px;
   font-weight: 600;
@@ -686,16 +685,15 @@ body.tab-dragging {
   position: relative;
   display: flex;
   min-width: 0;
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: 10px;
-  background: var(--surface);
+  background: transparent;
   color: var(--text);
   transition: background-color var(--dur) var(--ease);
 }
 
 .bookmark-tile:hover,
 .bookmark-tile:focus-within {
-  border-color: var(--border-strong);
   background: var(--elevated);
 }
 
@@ -719,9 +717,6 @@ body.tab-dragging {
   display: flex;
   align-items: center;
   justify-content: center;
-  overflow: hidden;
-  border-radius: 8px;
-  background: var(--accent-soft);
   color: var(--muted);
   font-size: 14px;
   font-weight: 600;
@@ -787,7 +782,7 @@ body.tab-dragging {
   min-height: 74px;
   padding: 10px 6px;
   color: var(--muted);
-  border-style: dashed;
+  border: 1px dashed var(--border);
 }
 
 .bookmark-tile-add:hover,
@@ -1675,9 +1670,6 @@ body.tab-dragging {
   height: 32px;
   display: grid;
   place-items: center;
-  overflow: hidden;
-  border-radius: 9px;
-  background: var(--surface);
   color: var(--text);
   font-weight: 600;
 }

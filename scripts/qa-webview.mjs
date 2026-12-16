@@ -230,6 +230,18 @@ try {
     }
     await run(`document.documentElement.dataset.theme='${originalTheme}'`);
     console.log('PASS recent pages and theme-specific favicon contrast');
+    const bareIcon = selector => run(`(()=>{
+      const style=getComputedStyle(document.querySelector(${JSON.stringify(selector)}));
+      return style.backgroundColor==='rgba(0, 0, 0, 0)' && style.borderWidth==='0px' && style.borderRadius==='0px';
+    })()`);
+    assert.ok(await bareIcon('.chrome-history-favicon'));
+    assert.ok(await bareIcon('.tab-favicon'));
+    const url = base + '/icon-page';
+    if (!(await snapshot()).bookmarks.some(b => b.url === url))
+      await run(`window.__TAURI_INTERNALS__.invoke('bookmark_save',{title:'QA icon',url:${JSON.stringify(url)}})`);
+    await run(`document.querySelector('.tab-add').click()`);
+    await until(() => bareIcon('.bookmark-tile-mark'));
+    console.log('PASS unframed favicons in tabs, history and bookmarks');
   } else if (mode === 'failures') {
     const id = (await snapshot()).activeTabId;
     const nav = input => run(`window.__TAURI_INTERNALS__.invoke('nav_to',${JSON.stringify({id,input})})`);
