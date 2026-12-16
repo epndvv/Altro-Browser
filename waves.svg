@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 720" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="back" x2="0" y2="1">
+      <stop stop-color="#122357"/>
+      <stop offset=".45" stop-color="#274ec9"/>
+      <stop offset="1" stop-color="#0b1230"/>
+    </linearGradient>
+    <linearGradient id="silk" x1="0" x2=".28" y2="1">
+      <stop stop-color="#87bdff"/>
+      <stop offset=".15" stop-color="#416afa"/>
+      <stop offset=".43" stop-color="#1b32ae"/>
+      <stop offset="1" stop-color="#0b102c"/>
+    </linearGradient>
+    <linearGradient id="edge">
+      <stop stop-color="#5a6eff"/>
+      <stop offset=".14" stop-color="#b6e4ff"/>
+      <stop offset=".46" stop-color="#325bff"/>
+      <stop offset=".87" stop-color="#adcbff"/>
+      <stop offset="1" stop-color="#6669ff"/>
+    </linearGradient>
+    <linearGradient id="front" x2="0" y2="1">
+      <stop stop-color="#343ed1"/>
+      <stop offset=".28" stop-color="#101c5e"/>
+      <stop offset=".8" stop-color="#080a10"/>
+    </linearGradient>
+    <linearGradient id="fade" x2="0" y2="1">
+      <stop stop-color="#080a10" stop-opacity="0"/>
+      <stop offset="1" stop-color="#080a10"/>
+    </linearGradient>
+    <path id="arc" d="M-5 80C230 117 331 489 771 443S1145 91 1445 22"/>
+    <g id="lines" fill="none" stroke="url(#edge)" stroke-width=".8">
+      <use href="#arc"/>
+      <use href="#arc" y="5"/>
+      <use href="#arc" y="10"/>
+      <use href="#arc" y="15"/>
+    </g>
+  </defs>
+  <path fill="url(#back)" d="M-5 52C230 89 331 461 771 415S1145 63 1445 0V720H-5Z"/>
+  <use href="#lines" opacity=".28"/>
+  <use href="#lines" y="20" opacity=".4"/>
+  <use href="#lines" y="40" opacity=".65"/>
+  <path fill="url(#silk)" stroke="url(#edge)" stroke-width="2" d="M-5 140C230 177 331 549 771 503S1145 151 1445 82V730H-5Z"/>
+  <path fill="url(#front)" stroke="url(#edge)" stroke-width="1.5" d="M-5 230C231 456 522 548 891 441S1264 347 1445 154V730H-5Z"/>
+  <path fill="url(#back)" d="M0 324Q436 636 899 509T1440 292V720H0Z"/>
+  <path fill="url(#front)" d="M0 356Q387 623 943 523T1440 318V720H0Z"/>
+  <path fill="url(#fade)" d="M0 330H1440V720H0Z"/>
+</svg>
