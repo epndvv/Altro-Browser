@@ -38,6 +38,7 @@ export const activeBookmarked = computed(() => {
 export const paletteOpen = signal(false);
 export const menuOpen = signal(false);
 export const downloadsOpen = signal(false);
+export const shieldOpen = signal(false);
 export const historyClearOpen = signal(false);
 /** Подсказки адресной строки — хром нужно поднять над WebView страницы. */
 export const suggestOpen = signal(false);
@@ -134,6 +135,7 @@ export function applySnapshot(next: BrowserUpdate) {
         paletteOpen.value = false;
         tabMenu.value = null;
         downloadsOpen.value = true;
+        shieldOpen.value = false;
       }
     }
   }
@@ -145,6 +147,7 @@ export function applySnapshot(next: BrowserUpdate) {
   }
 
   const nextTabs = reuseItems(previous.tabs, next.tabs);
+  if (next.activeTabId !== previous.activeTabId) shieldOpen.value = false;
   if (nextTabs !== previous.tabs) {
     const ids = new Set(nextTabs.map((tab) => tab.id));
     const removed = previous.tabs

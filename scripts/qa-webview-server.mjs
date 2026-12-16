@@ -24,7 +24,34 @@ if (!process.argv.includes('--http-only')) https.createServer({cert:fs.readFileS
   fs.createReadStream(file).pipe(res);
 }).listen(38941,'127.0.0.1');
 let slowStatus = 'idle';
+let shieldHits = {};
 http.createServer((req,res) => {
+  if (req.url === '/shield-hits') {
+    res.writeHead(200, {'Content-Type':'application/json', 'Cache-Control':'no-store'});
+    res.end(JSON.stringify(shieldHits));
+    return;
+  }
+  if (req.url === '/shield') {
+    shieldHits = {};
+    res.writeHead(200, {'Content-Type':'text/html', 'Cache-Control':'no-store'});
+    res.end(`<title>Altro Shield QA</title><div id="article">Story</div>
+      <script src="/normal.js"></script><script src="/ads.bundle.js"></script>
+      <script src="/fixture.beacon.min.js"></script>
+      <script>
+        if (!window.adLoaded) window.open('/unwanted');
+        setTimeout(() => document.body.insertAdjacentHTML('beforeend',
+          '<div id="banner" class="ad-banner-250x600">Banner</div>'), 300);
+      </script>`);
+    return;
+  }
+  const flag = new Map([['/normal.js','normalLoaded'], ['/ads.bundle.js','adLoaded'],
+    ['/fixture.beacon.min.js','trackerLoaded']]).get(req.url);
+  if (flag) {
+    shieldHits[flag] = (shieldHits[flag] || 0) + 1;
+    res.writeHead(200, {'Content-Type':'text/javascript', 'Cache-Control':'no-store'});
+    res.end('window.' + flag + '=true');
+    return;
+  }
   if (req.url === '/slow-status') { res.end(slowStatus); return; }
   if (req.url === '/slow-page') {
     slowStatus = 'loading';

@@ -44,6 +44,13 @@ async function chrome() {
   const client = await connect(target);
   const identifier = await until(() => client.evaluate(`window.__TAURI_INTERNALS__?.invoke('plugin:app|identifier')`));
   assert.match(identifier, /^com\.altro\.altro-qa-/);
+  if (process.env.ALTRO_QA_PROFILE) {
+    assert.equal(identifier, 'com.altro.altro-qa-' + process.env.ALTRO_QA_PROFILE);
+    assert.equal(await client.evaluate("window.__TAURI_INTERNALS__.invoke('plugin:app|version')"),
+      process.env.ALTRO_QA_VERSION);
+    assert.equal(await client.evaluate("window.__TAURI_INTERNALS__.invoke('update_target')"),
+      'windows-x86_64-' + process.env.ALTRO_QA_CHANNEL);
+  }
   return client;
 }
 const c = await chrome();
@@ -64,7 +71,75 @@ async function submitAddress(input) {
 }
 const mode = process.argv[2];
 try {
-  if (mode === 'install') {
+  if (mode === 'shield') {
+    const url = 'http://altro-qa.test:38943/shield';
+    const {activeTabId:id} = await run("window.__TAURI_INTERNALS__.invoke('tab_new',{})");
+    await run(`window.__TAURI_INTERNALS__.invoke('nav_to',${JSON.stringify({id,input:url})})`);
+    const page = await connect(await until(async () => (await targets()).find(t => t.url === url)));
+    const click = selector => run(`document.querySelector(${JSON.stringify(selector)}).click()`);
+    const button = '.shield-button';
+    const site = '.shield-panel [role=switch]';
+    const reload = '.shield-reload';
+    const hits = () => fetch('http://127.0.0.1:38943/shield-hits').then(r=>r.json());
+    const read = () => page.evaluate(`({
+      normal: !!window.normalLoaded, ad: !!window.adLoaded, tracking: !!window.trackerLoaded,
+      banner: document.querySelector('#banner')?.offsetHeight, article: document.querySelector('#article')?.offsetHeight
+    })`);
+    try {
+      await until(() => page.evaluate("document.querySelector('#banner') !== null"));
+      await delay(500);
+      const state = await read();
+      console.log('Shield page', state);
+      assert.ok(state.normal && state.article && !state.ad && !state.tracking && state.banner === 0);
+      assert.deepEqual(await hits(), {normalLoaded:1});
+      await click(button);
+      const counts = await until(() => run(`document.querySelector('${site}') &&
+        Array.from(document.querySelectorAll('.shield-stats strong'), e=>+e.textContent)`));
+      console.log('Shield counters', counts);
+      assert.ok(counts.every(n=>n>0) && counts.length===3);
+      assert.equal((await targets()).some(t=>t.url.endsWith('/unwanted')),false);
+      await click(site);
+      await until(() => run(`!!document.querySelector('${reload}')`));
+      await click(reload);
+      await until(async () => { const s = await read(); return s.ad && s.tracking && s.banner; });
+      assert.deepEqual(await hits(), {normalLoaded:1, adLoaded:1, trackerLoaded:1});
+      await click(button);
+      await until(() => run(`document.querySelector('${site}')?.getAttribute('aria-checked')==='false'`));
+      await click(site);
+      await until(() => run(`!!document.querySelector('${reload}')`));
+      await click(reload);
+      await until(async () => { const s = await read(); return !s.ad && !s.tracking && s.banner===0; });
+      assert.deepEqual(await hits(), {normalLoaded:1});
+      console.log('PASS Shield blocking, late banner, counters, site exception and reactivation');
+      await click(button);
+      await until(() => run(`!!document.querySelector('.shield-panel .downloads-all')`));
+      await click('.shield-panel .downloads-all');
+      await until(() => run(`document.querySelectorAll('.settings .shield-switch').length===3`));
+      const trackingSwitch = '.settings [aria-label="Трекеры"]';
+      for (const enabled of [false, true]) {
+        await until(() => run(`(() => {
+          const btn = document.querySelector('${trackingSwitch}');
+          if (!btn || btn.disabled) return false;
+          btn.click();
+          return true;
+        })()`));
+        await until(() => run(`document.querySelector('${trackingSwitch}')?.getAttribute('aria-checked')==='${enabled}'`));
+        const status = await run(`window.__TAURI_INTERNALS__.invoke('shield_status',${JSON.stringify({id})})`);
+        assert.equal(status.trackers,enabled);
+        assert.ok(status.ads && status.popups && status.versions.every(v => v > 0));
+      }
+      const invoke = (name,args) => run(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(name)},${JSON.stringify(args)})`);
+      const priv = (await invoke('tab_new',{private:true})).activeTabId;
+      await invoke('nav_to',{id:priv,input:url});
+      await until(async () => (await invoke('shield_status',{id:priv})).counts.ads > 0);
+      const disabled = await invoke('shield_status',{id:priv,change:{site:{host:'altro-qa.test',on:false}}});
+      assert.equal(disabled.enabled,false);
+      assert.equal((await invoke('shield_status',{id})).enabled,true);
+      await invoke('tab_close',{id:priv});
+      await invoke('tab_select',{id});
+      console.log('PASS Shield global settings and private exception isolation');
+    } finally { page.close(); }
+  } else if (mode === 'install') {
     await until(() => run(`!!document.querySelector('.update-notice-action')`), 60000);
     await run(`document.querySelector('.update-notice-action').click()`);
     console.log('Verified package: install requested in browser');
@@ -289,7 +364,7 @@ try {
       await run(`window.__TAURI_INTERNALS__.invoke('page_zoom',${JSON.stringify({id,direction:0})})`);
       await until(async () => (await p.evaluate('devicePixelRatio'))===dpr);
       console.log('PASS redirect, JS, cookies/storage, exactly one background link, page-only controller zoom and reset');
-      await p.evaluate(`document.querySelector('#popup').click()`);
+      await p.send('Runtime.evaluate',{userGesture:true,expression:`document.querySelector('#popup').click()`});
       await until(async () => (await snapshot()).activeTabId !== id);
       assert.equal(await until(async()=> (await targets()).some(t=>t.url.endsWith('/popup'))),true);
       console.log('PASS foreground popup');

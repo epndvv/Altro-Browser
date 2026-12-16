@@ -1,6 +1,7 @@
 import { applyTheme, clearHistory, history, paletteOpen, theme } from "../../store/app";
 import { checkForUpdates, runningVersion, updatePhase, updateStatusText } from "../../updater";
 import { Icon } from "../ui/Icon";
+import { ShieldSettings } from "../Shield/Shield";
 
 const hotkeys = [
   ["Ctrl+T", "Новая вкладка"],
@@ -52,6 +53,8 @@ export function SettingsPage() {
             </div>
           </div>
         </section>
+
+        <ShieldSettings />
 
         <section class="settings-section">
           <h2>Данные</h2>

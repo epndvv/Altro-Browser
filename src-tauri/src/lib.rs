@@ -6,6 +6,8 @@ mod error;
 mod icon_fetch;
 mod models;
 mod shell_open;
+#[cfg(windows)]
+mod shield;
 mod state;
 mod tab_sleep;
 mod url;
@@ -19,12 +21,23 @@ use tauri::{
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let mut context = tauri::generate_context!();
+    // Let installer smoke tests run the packaged executable without touching
+    // the user's real store or migrating a legacy profile. No arbitrary paths.
+    #[cfg(windows)]
+    if let Ok(id) = std::env::var("ALTRO_QA_PROFILE") {
+        if id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit()) {
+            context.config_mut().identifier = format!("com.altro.altro-qa-{id}");
+        }
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState::new())
         .setup(|app| {
             let state = app.state::<AppState>();
             state.load(app.handle())?;
+            #[cfg(windows)]
+            app.manage(shield::Shield::new(app.path().app_data_dir()?));
             if let Err(error) = diagnostics::init(app.path().app_log_dir()?) {
                 eprintln!("altro: diagnostics unavailable: {:?}", error.kind());
             }
@@ -72,6 +85,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            #[cfg(windows)]
+            shield::shield_status,
             commands::snapshot,
             commands::suggest,
             commands::tab_new,
@@ -107,6 +122,6 @@ pub fn run() {
             commands::download_open,
             commands::download_show,
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("failed to run Altro Browser");
 }

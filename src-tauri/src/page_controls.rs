@@ -87,10 +87,17 @@ pub unsafe fn install(platform: &PlatformWebview, core: &ICoreWebView2, state: &
     let env = platform.environment();
     let popup_state = state.clone();
     let popup_app = app.clone();
+    let shield = crate::shield::install(platform, core, app, id, private)
+        .map_err(|error| report("shield.install.failed", Err(error))).ok();
     let source = id.to_owned();
     core.add_NewWindowRequested(&NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
         let Some(args) = args else { return Ok(()) };
         args.SetHandled(true)?;
+        let mut initiated = Default::default();
+        if args.IsUserInitiated(&mut initiated).is_ok()
+            && shield.as_ref().is_some_and(|block| block(initiated.as_bool())) {
+            return Ok(());
+        }
         let mut uri = PWSTR::null();
         args.Uri(&mut uri)?;
         let Ok(url) = Url::parse(&take_pwstr(uri)) else { return Ok(()) };

@@ -7,6 +7,7 @@ import { DownloadsPage } from "../components/DownloadsPage/DownloadsPage";
 import { HistoryPage } from "../components/HistoryPage/HistoryPage";
 import { NewTab } from "../components/NewTab/NewTab";
 import { SettingsPage } from "../components/SettingsPage/SettingsPage";
+import { ShieldButton, ShieldMenu } from "../components/Shield/Shield";
 import { NavBar } from "../components/NavBar/NavBar";
 import { Omnibox } from "../components/Omnibox/Omnibox";
 import { TabContextMenu } from "../components/TabContextMenu/TabContextMenu";
@@ -31,6 +32,7 @@ import {
   historyClearOpen,
   activeDownloadCount,
   downloadsOpen,
+  shieldOpen,
   menuOpen,
   navBack,
   navForward,
@@ -76,6 +78,10 @@ type ShortcutAction =
 
 /** Одно место для хоткеев: клавиатура хрома и события из вкладок. */
 function runShortcut(action: ShortcutAction, fromPage = false): void {
+  if (shieldOpen.value) {
+    shieldOpen.value = false;
+    if (action === "escape") return;
+  }
   if (historyClearOpen.value) {
     if (action === "escape") historyClearOpen.value = false;
     return;
@@ -255,6 +261,7 @@ export function App() {
   }, []);
 
   const overlayOpen =
+    shieldOpen.value ||
     historyClearOpen.value ||
     paletteOpen.value ||
     menuOpen.value ||
@@ -308,6 +315,7 @@ export function App() {
           <NavBar />
           <Omnibox />
           <div class="chrome-actions">
+            <ShieldButton />
             <button
               class={`icon-btn bookmark-btn${activeBookmarked.value ? " is-on" : ""}`}
               type="button"
@@ -370,6 +378,7 @@ export function App() {
       <BrowserMenu />
       <TabContextMenu />
       <DownloadsBubble />
+      {shieldOpen.value && <ShieldMenu />}
       <UpdateNotice />
       {historyClearOpen.value && (
         <ConfirmDialog
