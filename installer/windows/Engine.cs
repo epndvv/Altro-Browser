@@ -51,10 +51,26 @@ namespace Altro.Setup {
             using (var root = RegistryKey.OpenBaseKey(hive, view))
             using (var key = root.OpenSubKey(path)) return key == null ? null : key.GetValue(name) as string;
         }
-        public static bool LegacyInstalled() {
+        // A separate NSIS copy must not block maintenance of an existing MSI.
+        // Keep the migration guard for first installs and ambiguous locations.
+        internal static bool LegacyConflict(InstalledCopy msi, string location) {
+            if (msi == null || String.IsNullOrWhiteSpace(location)) return true;
+            string path = location.Trim().Trim('"');
+            if (path.Length < 3 || path[1] != ':' || (path[2] != '\\' && path[2] != '/')) return true;
+            try {
+                return String.Equals(Path.GetFullPath(path).TrimEnd('\\'),
+                    Path.GetFullPath(msi.Folder).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)
+                    || File.Exists(Path.Combine(msi.Folder, "uninstall.exe"));
+            } catch (ArgumentException) { return true; }
+              catch (NotSupportedException) { return true; }
+              catch (PathTooLongException) { return true; }
+        }
+        public static bool LegacyConflict(InstalledCopy msi) {
+            const string key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Altro Browser";
             foreach (RegistryView view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
                 foreach (RegistryHive hive in new[] { RegistryHive.CurrentUser, RegistryHive.LocalMachine })
-                    if (RegistryText(hive, view, @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Altro Browser", "UninstallString") != null) return true;
+                    if (RegistryText(hive, view, key, "UninstallString") != null &&
+                        LegacyConflict(msi, RegistryText(hive, view, key, "InstallLocation"))) return true;
             return false;
         }
         public static bool HasWebView(bool machine) {

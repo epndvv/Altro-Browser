@@ -21,6 +21,7 @@ $wxs = $wxs.Replace('Name="Altro Wizard QA"',"Name=`"Altro Wizard QA $id`"")
 $wxs | Set-Content "$temp\Product.wxs" -Encoding UTF8
 (Get-Content "$source\Engine.cs" -Raw -Encoding UTF8).Replace('{08B3C406-2E04-4FE4-849C-268C39CF041B}',$family).Replace('Uninstall\Altro Browser',"Uninstall\AltroQA$id") | Set-Content "$temp\Engine.cs" -Encoding UTF8
 $oldCode = $null
+$nsisCreated = $false
 try {
     foreach ($v in '1.0.0','2.0.0') {
         $code = [guid]::NewGuid().ToString('B').ToUpperInvariant()
@@ -39,6 +40,14 @@ try {
     Tool "$temp\2.0.0.exe" @('cancel',$folder,"$temp\rollback.log")
     if ((Get-FileHash "$folder\Altro Wizard QA.exe").Hash -ne $oldHash) { throw 'Rollback did not restore the previous file.' }
     if ($Wizard) {
+        # A second NSIS registration in a different folder must not block MSI.
+        # Engine.cs above has been redirected to this unique test-only key.
+        $nsisKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\AltroQA$id"
+        $nsisFolder = "$folder-nsis"
+        New-Item -Path $nsisKey -ErrorAction Stop | Out-Null
+        $nsisCreated = $true
+        New-ItemProperty -LiteralPath $nsisKey -Name InstallLocation -Value ('"' + $nsisFolder + '"') | Out-Null
+        New-ItemProperty -LiteralPath $nsisKey -Name UninstallString -Value ('"' + $nsisFolder + '\uninstall.exe"') | Out-Null
         (Get-Content "$source\Setup.cs" -Raw -Encoding UTF8).Replace('Altro Browser','Altro Wizard QA').Replace('AltroBrowser.Setup.08B3C406',"AltroQA.Setup.$id") | Set-Content "$temp\Setup.cs" -Encoding UTF8
         Tool $csc @('/nologo','/target:winexe','/platform:x64','/codepage:65001',"/out:$temp\Wizard.exe",'/r:System.Windows.Forms.dll','/r:System.Drawing.dll',"/resource:$temp\2.0.0.msi,AltroBrowser.msi","/resource:$root\app-icon-128.png,logo.png","$temp\Build.cs","$temp\Engine.cs","$temp\Setup.cs")
         # Match Tauri's passive EXE command line. No wizard buttons may be required.
@@ -49,7 +58,8 @@ try {
             $deadline=[DateTime]::UtcNow.AddSeconds(15)
             while (!(Test-Path "$temp\launched.txt") -and [DateTime]::UtcNow -lt $deadline) {Start-Sleep -Milliseconds 100}
             if (!(Test-Path "$temp\launched.txt") -or (Get-Content "$temp\launched.txt") -ne '2.0.0') {throw 'Wizard did not launch the upgraded payload'}
-            Write-Host 'Passed: /UPDATE wizard launched the installed 2.0.0 payload.'
+            if ((Get-ItemProperty -LiteralPath $nsisKey).InstallLocation -ne ('"' + $nsisFolder + '"')) { throw 'NSIS registration changed' }
+            Write-Host 'Passed: /UPDATE upgraded MSI and launched 2.0.0 alongside a separate NSIS registration.'
         } finally { if (!$p.HasExited) {$p.Kill(); $p.WaitForExit()} }
     } else { Tool "$temp\2.0.0.exe" @('install',$folder,"$temp\upgrade.log") }
     # Simulate a previous build with identical file version but different bytes.
@@ -62,6 +72,7 @@ try {
     Tool "$temp\2.0.0.exe" @('remove',$folder,"$temp\remove.log")
     Write-Host "Passed: per-user install, cancelled upgrade, upgrade, maintenance, removal. Logs: $temp"
 } finally {
+    if ($nsisCreated) { Remove-Item -LiteralPath $nsisKey -ErrorAction Stop }
     foreach ($product in @($oldCode,$code) | Where-Object { $_ } | Select-Object -Unique) {
         $arp = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$product"
         if (Test-Path $arp) { Start-Process msiexec.exe -WindowStyle Hidden -ArgumentList @('/x',$product,'/qn','REBOOT=ReallySuppress') -Wait }

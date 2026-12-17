@@ -10,6 +10,12 @@ namespace Altro.Setup {
         [STAThread] static int Main(string[] args) {
             string operation = args[0], folder = args[1], log = args[2];
             InstalledCopy old = Engine.Detect();
+            var sample = new InstalledCopy { Folder = folder };
+            if (!Engine.LegacyConflict(null, folder) || !Engine.LegacyConflict(sample, null)
+                || !Engine.LegacyConflict(sample, "\"" + folder + "\\\"")
+                || !Engine.LegacyConflict(sample, folder.ToUpperInvariant())
+                || Engine.LegacyConflict(sample, "\"" + folder + "-nsis\""))
+                throw new InvalidOperationException("MSI/NSIS folder detection failed.");
             if (old != null && !String.Equals(old.Folder,folder,StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Unexpected test product location: " + old.Folder);
             var engine = new Engine();

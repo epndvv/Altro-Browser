@@ -72,8 +72,13 @@ namespace Altro.Setup {
 
         public Wizard(bool update, bool passive) {
             this.update = update;
-            installed = Engine.Detect(); legacy = Engine.LegacyInstalled();
-            if (update && (legacy || installed == null || installed.Version >= new Version(Build.Version)))
+            installed = Engine.Detect();
+            legacy = Engine.LegacyConflict(installed);
+            Program.Log("MSI: " + (installed == null ? "none" : installed.Version.ToString()) + " | NSIS conflict: " + legacy);
+            if (legacy && installed != null)
+                throw new InvalidOperationException(T("Cannot distinguish the MSI and NSIS installation folders. Check the installed copies of Altro.",
+                    "Не удалось различить папки MSI и NSIS. Проверьте расположение установленных копий Altro."));
+            if (update && (installed == null || installed.Version >= new Version(Build.Version)))
                 throw new InvalidOperationException(T("No matching, older MSI installation was found.","Не найдена подходящая MSI-установка предыдущей версии."));
             license = ReadLicense();
             // A bundled license still requires explicit acceptance in the wizard.
@@ -257,7 +262,7 @@ namespace Altro.Setup {
         void Advance() {
             if (page == Page.Finish) { Close(); return; }
             if (page == Page.Welcome && legacy) {
-                if (!Engine.LegacyInstalled()) { legacy=false; ShowPage(Page.Welcome); }
+                if (!Engine.LegacyConflict(installed)) { legacy=false; ShowPage(Page.Welcome); }
                 else Program.Error(T("The previous installation is still registered.","Прежняя установка всё ещё зарегистрирована."),1638);
                 return;
             }
@@ -309,7 +314,12 @@ namespace Altro.Setup {
                 }
                 if (!await CloseBrowser()) return;
                 var current=Engine.Detect();
-                if ((current==null ? null : current.Code)!=(installed==null ? null : installed.Code) || Engine.LegacyInstalled()) { Program.Error(T("The installation changed. Restart this wizard.","Установка изменилась. Откройте мастер заново."),1638); return; }
+                if ((current==null ? null : current.Code)!=(installed==null ? null : installed.Code)
+                    || (current != null && (!String.Equals(current.Folder,installed.Folder,StringComparison.OrdinalIgnoreCase)
+                        || current.Machine != installed.Machine || current.Version != installed.Version))
+                    || Engine.LegacyConflict(current)) {
+                    Program.Error(T("The installation changed. Restart this wizard.","Установка изменилась. Откройте мастер заново."),1638); return;
+                }
                 var features=new List<string> { "Core" };
                 if (menu) features.Add("Menu"); if (desktop) features.Add("Desktop"); if (startup) features.Add("Startup"); if (associate) features.Add("Associations");
                 engine=new Engine(); busy=true;
