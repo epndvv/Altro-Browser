@@ -1,7 +1,7 @@
 {
   "name": "altro-browser",
   "private": true,
-  "version": "1.0.1",
+  "version": "1.0.2",
   "type": "module",
   "description": "Altro Browser — минималистичный браузер на Tauri + Rust",
   "scripts": {
