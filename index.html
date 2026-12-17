@@ -32,33 +32,19 @@
     <section id="features">
       <div class="container">
         <h2>Возможности Altro</h2>
-        <div class="showcase">
-          <figure data-slot="newtab" data-kind="product" data-alt="Новая вкладка Altro в тёмной теме">
-            <img src="newtab.png" width="1440" height="900" loading="lazy" alt="Новая вкладка Altro с поисковой строкой и местом для закладок в тёмной теме">
-          </figure>
-          <div class="features">
-            <article>
-              <div class="feature-title">
-                <h3>Меньше рекламы</h3>
-                <span>Altro Shield</span>
-              </div>
-              <p>Встроенная защита блокирует рекламу, трекеры и всплывающие окна. Нажмите на щит, чтобы увидеть статистику сайта.</p>
-            </article>
-            <article>
-              <div class="feature-title">
-                <h3>Поиск по истории</h3>
-                <kbd>Ctrl + H</kbd>
-              </div>
-              <p>Найдите страницу по названию или адресу. Просмотренные сайты сгруппированы по датам.</p>
-            </article>
-            <article>
-              <div class="feature-title">
-                <h3>Две темы</h3>
-                <span>Оформление</span>
-              </div>
-              <p>Переключайтесь между светлой и тёмной темой в настройках браузера.</p>
-            </article>
-          </div>
+        <div class="features">
+          <article>
+            <h3>Меньше рекламы</h3>
+            <p>Altro Shield блокирует рекламу, трекеры и всплывающие окна. Нажмите на щит, чтобы увидеть статистику сайта.</p>
+          </article>
+          <article>
+            <h3>Экономия памяти</h3>
+            <p>Через пять минут в фоне вкладки могут перейти в спящий режим, чтобы освободить память. Когда вы вернётесь, страница продолжит работу без перезагрузки.</p>
+          </article>
+          <article>
+            <h3>Ничего лишнего</h3>
+            <p>На новой вкладке только поиск и ваши закладки. Никаких новостных лент и рекомендаций.</p>
+          </article>
         </div>
       </div>
     </section>
@@ -80,17 +66,5 @@
       <a href="https://github.com/epndvv/Altro-Browser/releases">Все версии на GitHub</a>
     </div>
   </footer>
-  <script>
-    window.hallmarkSlots = (slots) => {
-      for (const [name, asset] of Object.entries(slots)) {
-        const slot = document.querySelector('[data-slot="' + CSS.escape(name) + '"]');
-        if (!slot) continue;
-        const image = new Image();
-        image.alt = asset.alt || slot.dataset.alt;
-        image.onload = () => slot.replaceChildren(image);
-        image.src = typeof asset === 'string' ? asset : asset.src;
-      }
-    };
-  </script>
 </body>
 </html>
