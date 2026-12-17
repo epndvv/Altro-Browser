@@ -88,6 +88,7 @@ impl Pending {
 
 struct BrowserTab {
     meta: TabMeta,
+    dock_width: u32,
     webview: Option<Webview>,
     // Only the last WebView2 navigation may dismiss the loading indicator.
     navigation_id: Option<u64>,
@@ -105,6 +106,7 @@ impl BrowserTab {
     fn new(meta: TabMeta) -> Self {
         Self {
             meta,
+            dock_width: 0,
             webview: None,
             navigation_id: None,
             hidden_since: None,
@@ -1361,20 +1363,37 @@ impl AppState {
         Ok(())
     }
 
+    pub(crate) fn active_webview(&self) -> AppResult<Option<Webview<Wry>>> {
+        let data = lock(&self.0.data)?;
+        Ok(data.active_id.as_ref()
+            .and_then(|id| data.tabs.iter().find(|tab| &tab.meta.id == id))
+            .and_then(|tab| tab.webview.clone()))
+    }
+
     /// Возвращает нативный фокус активной вкладке после закрытия палитры.
     pub fn focus_active_tab(&self) -> AppResult<()> {
-        let webview = {
-            let data = lock(&self.0.data)?;
-            let Some(id) = data.active_id.as_deref() else {
+        if let Some(webview) = self.active_webview()? {
+            webview.set_focus()?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn resize_dock(&self, id: &str, width: u32) -> AppResult<()> {
+        let view = {
+            let mut data = lock(&self.0.data)?;
+            if width > 0 && data.active_id.as_deref() != Some(id) {
+                return Ok(());
+            }
+            let Some(tab) = data.tabs.iter_mut().find(|t| t.meta.id == id) else {
                 return Ok(());
             };
-            data.tabs
-                .iter()
-                .find(|tab| tab.meta.id == id)
-                .and_then(|tab| tab.webview.clone())
+            tab.dock_width = width;
+            tab.webview.clone()
         };
-        if let Some(webview) = webview {
-            webview.set_focus()?;
+        if let Some(view) = view {
+            let window = self.window()?;
+            let size = window.inner_size()?.to_logical(window.scale_factor()?);
+            view.set_size(page_size(size, width))?;
         }
         Ok(())
     }
@@ -2543,11 +2562,6 @@ impl AppState {
                     entry.title = title.to_string();
                 }
             }
-            if !private {
-                if let Some(bookmark) = data.bookmarks.iter_mut().find(|item| item.url == url) {
-                    bookmark.title = title.to_string();
-                }
-            }
         }
         self.schedule_save();
         Ok(())
@@ -2838,7 +2852,6 @@ impl AppState {
     fn sync_bounds(&self, window: &Window) -> AppResult<()> {
         let size: LogicalSize<f64> = window.inner_size()?.to_logical(window.scale_factor()?);
         let width = size.width.max(1.);
-        let content_height = (size.height - CHROME_H).max(1.);
 
         if let Some(chrome) = lock(&self.0.chrome)?.clone() {
             chrome.set_position(LogicalPosition::new(0., 0.))?;
@@ -2848,15 +2861,22 @@ impl AppState {
         let webviews = lock(&self.0.data)?
             .tabs
             .iter()
-            .filter_map(|tab| tab.webview.clone())
+            .filter_map(|tab| tab.webview.clone().map(|view| (view, tab.dock_width)))
             .collect::<Vec<_>>();
 
-        for webview in webviews {
+        for (webview, dock_width) in webviews {
             webview.set_position(LogicalPosition::new(0., CHROME_H))?;
-            webview.set_size(LogicalSize::new(width, content_height))?;
+            webview.set_size(page_size(size, dock_width))?;
         }
         Ok(())
     }
+}
+
+fn page_size(size: LogicalSize<f64>, dock_width: u32) -> LogicalSize<f64> {
+    LogicalSize::new(
+        (size.width - f64::from(dock_width)).max(1.),
+        (size.height - CHROME_H).max(1.),
+    )
 }
 
 #[cfg(test)]
@@ -3940,6 +3960,29 @@ mod tests {
         );
         assert!(!state.toggle_bookmark(&tab.id).unwrap());
         assert!(state.snapshot().unwrap().bookmarks.is_empty());
+    }
+
+    #[test]
+    fn page_title_changes_preserve_bookmark_names() {
+        let state = AppState::new();
+        let tab = state.create_tab().unwrap();
+        let url = "https://example.com/";
+        {
+            let mut data = lock(&state.0.data).unwrap();
+            let entry = data.tabs.iter_mut().find(|t| t.meta.id == tab.id).unwrap();
+            entry.meta.url = url.into();
+        }
+        state.set_title(&tab.id, "Example").unwrap();
+        state.toggle_bookmark(&tab.id).unwrap();
+        state.set_title(&tab.id, "Inbox").unwrap();
+        let snapshot = state.snapshot().unwrap();
+        assert_eq!(snapshot.bookmarks[0].title, "Example");
+        let id = &snapshot.bookmarks[0].id;
+        state.save_bookmark(Some(id), "Почта", url).unwrap();
+        state.set_title(&tab.id, "(1) Inbox").unwrap();
+        let snapshot = state.snapshot().unwrap();
+        assert_eq!(snapshot.bookmarks[0].title, "Почта");
+        assert!(snapshot.tabs.iter().any(|t| t.id == tab.id && t.title == "(1) Inbox"));
     }
 
     #[test]

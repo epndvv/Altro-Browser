@@ -84,10 +84,8 @@ pub fn control_download(_path: &str, _action: DownloadAction) -> bool {
     false
 }
 
-/// По умолчанию WebView2 включает «браузерные» горячие клавиши (Ctrl+H, Ctrl+J,
-/// Ctrl+F, Ctrl+P, F12 и т. д.) и показывает свои системные панели поверх окна.
-/// Браузер обрабатывает эти сочетания сам, поэтому встроенные акселераторы
-/// нужно выключить для каждого WebView — и хрома, и вкладок.
+/// Отключаем встроенные сочетания по умолчанию. Исключения для сайтов
+/// разрешаем по одному в track_accelerators.
 #[cfg(windows)]
 pub fn disable_browser_accelerators(webview: &tauri::Webview<tauri::Wry>) {
     use tauri::webview::PlatformWebview;
@@ -311,6 +309,7 @@ pub fn track_accelerators(
     const VK_CONTROL: i32 = 0x11;
     const VK_MENU: i32 = 0x12;
 
+    let chrome = webview.label() == "chrome";
     let focus_state = state.clone();
 
     let _ = webview.with_webview(move |platform: PlatformWebview| unsafe {
@@ -336,6 +335,20 @@ pub fn track_accelerators(
             let alt = GetKeyState(VK_MENU) < 0;
             let ctrl = GetKeyState(VK_CONTROL) < 0 && !alt;
             let shift = GetKeyState(VK_SHIFT) < 0;
+
+            if let Some(tool) = crate::page_controls::PageTool::shortcut(key, ctrl, alt, shift) {
+                args.SetHandled(true)?;
+                if !status.WasKeyDown.as_bool() {
+                    let action = tool.action();
+                    let _ = app.emit_to("chrome", crate::state::HOTKEY_EVENT, action);
+                    if !chrome && action == "find" {
+                        let _ = state.focus_chrome();
+                    }
+                }
+                return Ok(());
+            }
+            // Остальные сочетания в интерфейсе обрабатывает App.tsx.
+            if chrome { return Ok(()); }
 
             let action = if ctrl {
                 match key {

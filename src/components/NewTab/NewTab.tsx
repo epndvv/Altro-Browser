@@ -39,6 +39,7 @@ export function NewTab() {
   const [dialogSeq, setDialogSeq] = useState(0);
   const [menu, setMenu] = useState<BookmarkMenuState | null>(null);
   const titleRef = useRef<HTMLInputElement>(null);
+  const pressedBackdrop = useRef(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const saved = bookmarks.value;
   const [folder, setFolder] = useState<string[]>([]);
@@ -279,13 +280,21 @@ export function NewTab() {
       )}
 
       {draft && (
-        <div class="bookmark-dialog-backdrop" onClick={() => setDraft(null)}>
+        <div
+          class="bookmark-dialog-backdrop"
+          onPointerDown={(event) => {
+            // Выделение текста может закончиться кликом на фоне.
+            pressedBackdrop.current = event.target === event.currentTarget;
+          }}
+          onClick={(event) => {
+            if (pressedBackdrop.current && event.target === event.currentTarget) setDraft(null);
+          }}
+        >
           <div
             class="bookmark-dialog"
             role="dialog"
             aria-modal="true"
             aria-label={draft.id ? "Изменить закладку" : "Добавить закладку"}
-            onClick={(event) => event.stopPropagation()}
             onKeyDown={(event) => {
               // Ни одно нажатие из формы не должно дойти до глобальных хоткеев хрома.
               event.stopPropagation();

@@ -11,6 +11,8 @@ import { SettingsPage } from "../components/SettingsPage/SettingsPage";
 import { ShieldButton, ShieldMenu } from "../components/Shield/Shield";
 import { NavBar } from "../components/NavBar/NavBar";
 import { Omnibox } from "../components/Omnibox/Omnibox";
+import { FindBar, openFind, closeFind, findTab, inspectorTab } from "../components/PageTools/FindBar";
+import { Inspector } from "../components/PageTools/Inspector";
 import { TabContextMenu } from "../components/TabContextMenu/TabContextMenu";
 import { TabStrip } from "../components/TabStrip/TabStrip";
 import { UpdateNotice } from "../components/UpdateNotice/UpdateNotice";
@@ -62,6 +64,7 @@ function isTyping(target: EventTarget | null): boolean {
 }
 
 type ShortcutAction =
+  | "find" | "inspector"
   | `tab-${number}` | "next-tab" | "previous-tab" | "zoom-in" | "zoom-out" | "zoom-reset"
   | "palette"
   | "new-tab"
@@ -98,6 +101,19 @@ function runShortcut(action: ShortcutAction, fromPage = false): void {
     return;
   }
   switch (action) {
+    case "find":
+    case "inspector": {
+      const tab = activeTab.value;
+      if (!tab || tab.loadError || tab.url.startsWith("altro://")) return;
+      menuOpen.value = paletteOpen.value = downloadsOpen.value = false;
+      tabMenu.value = null;
+      if (action === "find") openFind(tab.id);
+      else if (inspectorTab.value === tab.id) {
+        inspectorTab.value = null;
+        void ipc.uiFocusTab();
+      } else inspectorTab.value = tab.id;
+      break;
+    }
     case "palette":
       menuOpen.value = false;
       tabMenu.value = null;
@@ -145,6 +161,11 @@ function runShortcut(action: ShortcutAction, fromPage = false): void {
       void navForward();
       break;
     case "escape":
+      if (findTab.value && !paletteOpen.value && !menuOpen.value && !tabMenu.value &&
+          !downloadsOpen.value && !suggestOpen.value) {
+        closeFind();
+        return;
+      }
       if (!paletteOpen.value && !menuOpen.value && !tabMenu.value &&
           !downloadsOpen.value && !suggestOpen.value && activeTab.value?.loading) {
         void navStop();
@@ -281,6 +302,12 @@ export function App() {
   }, [overlayOpen]);
 
   const page = activeTab.value?.url ?? "";
+  const toolTarget = page && !page.startsWith("altro://") && !activeTab.value?.loadError
+    ? activeTabId.value : null;
+  useEffect(() => {
+    if (findTab.peek() !== toolTarget) findTab.value = null;
+    if (inspectorTab.peek() !== toolTarget) inspectorTab.value = null;
+  }, [toolTarget]);
   let content;
   if (activeTab.value?.loadError) {
     content = <main class="internal-page"><div class="internal-inner" role="alert">
@@ -318,6 +345,7 @@ export function App() {
         <div class="toolbar">
           <NavBar />
           <Omnibox />
+          {toolTarget && findTab.value === toolTarget && <FindBar key={toolTarget} id={toolTarget} url={page} />}
           <div class="chrome-actions">
             <ShieldButton />
             <button
@@ -378,6 +406,8 @@ export function App() {
       </header>
 
       {content}
+      {toolTarget && inspectorTab.value === toolTarget &&
+        <Inspector key={toolTarget} id={toolTarget} onClose={() => runShortcut("inspector")} />}
       <CommandPalette />
       <BrowserMenu />
       <TabContextMenu />

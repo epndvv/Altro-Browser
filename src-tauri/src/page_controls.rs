@@ -33,6 +33,39 @@ fn source_url(core: &ICoreWebView2) -> String {
     }
 }
 
+#[derive(Debug, PartialEq)]
+pub(super) enum PageTool {
+    Find,
+    DevTools,
+}
+
+impl PageTool {
+    pub(super) fn shortcut(key: u32, ctrl: bool, alt: bool, shift: bool) -> Option<Self> {
+        match (key, ctrl, alt, shift) {
+            (0x46, true, false, false) => Some(Self::Find), // Ctrl+F
+            (0x7b, false, false, false) => Some(Self::DevTools), // F12
+            _ => None,
+        }
+    }
+
+    pub(super) fn action(self) -> &'static str {
+        match self {
+            Self::Find => "find",
+            Self::DevTools => "inspector",
+        }
+    }
+}
+
+#[test]
+fn page_tools_require_exact_modifiers() {
+    assert_eq!(PageTool::shortcut(0x46, true, false, false), Some(PageTool::Find));
+    assert_eq!(PageTool::shortcut(0x7b, false, false, false), Some(PageTool::DevTools));
+    assert_eq!(PageTool::shortcut(0x46, false, false, false), None);
+    assert_eq!(PageTool::shortcut(0x46, true, false, true), None);
+    assert_eq!(PageTool::shortcut(0x46, true, true, false), None);
+    assert_eq!(PageTool::shortcut(0x7b, true, false, false), None);
+}
+
 pub fn stop(view: &Webview, state: AppState) -> tauri::Result<()> {
     let tab = view.label().to_owned();
     view.with_webview(move |platform| unsafe {
@@ -83,6 +116,7 @@ fn defer(app: AppHandle, task: UiTask) {
 
 pub unsafe fn install(platform: &PlatformWebview, core: &ICoreWebView2, state: &AppState, app: &AppHandle, id: &str, private: bool) -> Result<()> {
     track_loading(core, state, id, private)?;
+    report("find.events.failed", crate::page_tools::track_find(core, app, id));
     let mut token = 0;
     let env = platform.environment();
     let popup_state = state.clone();

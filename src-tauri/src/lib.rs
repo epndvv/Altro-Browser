@@ -3,6 +3,8 @@ mod migration;
 mod diagnostics;
 #[cfg(windows)]
 mod page_controls;
+#[cfg(windows)]
+mod page_tools;
 mod error;
 mod icon_fetch;
 mod models;
@@ -70,6 +72,7 @@ pub fn run() {
             )?;
 
             webview_tweaks::disable_browser_accelerators(&chrome);
+            webview_tweaks::track_accelerators(&chrome, app.handle().clone(), state.inner().clone());
             webview_tweaks::configure_context_menus(&chrome, None);
             webview_tweaks::track_download_progress(&chrome, state.inner().clone());
             state.attach(window, chrome)?;
@@ -92,6 +95,12 @@ pub fn run() {
             commands::suggest,
             commands::tab_new,
             commands::page_zoom,
+            #[cfg(windows)]
+            page_tools::page_find,
+            #[cfg(windows)]
+            page_tools::page_dock,
+            #[cfg(windows)]
+            page_tools::inspect_page,
             commands::update_diagnostic,
             commands::prepare_update,
             commands::update_target,
