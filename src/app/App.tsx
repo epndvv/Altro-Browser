@@ -1,3 +1,4 @@
+import { computed } from "@preact/signals";
 import { listen } from "@tauri-apps/api/event";
 import { Welcome, sources, showImport } from "../components/Welcome";
 import { useEffect } from "preact/hooks";
@@ -16,6 +17,7 @@ import { Inspector } from "../components/PageTools/Inspector";
 import { TabContextMenu } from "../components/TabContextMenu/TabContextMenu";
 import { TabStrip } from "../components/TabStrip/TabStrip";
 import { UpdateNotice } from "../components/UpdateNotice/UpdateNotice";
+import { WhatsNew } from "../components/UpdateNotice/WhatsNew";
 import {
   toggleMaximizeWindow,
   WindowControls,
@@ -27,6 +29,7 @@ import {
   activeBookmarked,
   activeTab,
   activeTabId,
+  activeUrl,
   addTab,
   applySnapshot,
   applyTheme,
@@ -50,7 +53,7 @@ import {
   theme,
   toggleBookmark,
 } from "../store/app";
-import { startUpdateChecks, updateNoticeOpen } from "../updater";
+import { startUpdateChecks, updateNoticeOpen, whatsNewOpen } from "../updater";
 import { focusOmnibox } from "../utils/dom";
 
 function isTyping(target: EventTarget | null): boolean {
@@ -83,6 +86,10 @@ type ShortcutAction =
 /** Одно место для хоткеев: клавиатура хрома и события из вкладок. */
 function runShortcut(action: ShortcutAction, fromPage = false): void {
   if (sources.value) return;
+  if (whatsNewOpen.value) {
+    if (action === "escape") whatsNewOpen.value = false;
+    return;
+  }
   if (shieldOpen.value) {
     shieldOpen.value = false;
     if (action === "escape") return;
@@ -178,6 +185,8 @@ function runShortcut(action: ShortcutAction, fromPage = false): void {
   }
 }
 
+const loadError = computed(() => activeTab.value?.loadError);
+
 export function App() {
   useEffect(() => { if (isDesktop) void showImport(true); }, []);
   useEffect(() => {
@@ -259,6 +268,7 @@ export function App() {
     const onAuxClick = (event: MouseEvent) => {
       if (event.defaultPrevented || (event.button !== 3 && event.button !== 4)) return;
       event.preventDefault();
+      if (whatsNewOpen.value || sources.value) return;
       if (event.button === 3) void navBack();
       else void navForward();
     };
@@ -285,6 +295,7 @@ export function App() {
   }, []);
 
   const overlayOpen =
+    whatsNewOpen.value ||
     !!sources.value ||
     shieldOpen.value ||
     historyClearOpen.value ||
@@ -301,17 +312,17 @@ export function App() {
     });
   }, [overlayOpen]);
 
-  const page = activeTab.value?.url ?? "";
-  const toolTarget = page && !page.startsWith("altro://") && !activeTab.value?.loadError
+  const page = activeUrl.value;
+  const toolTarget = page && !page.startsWith("altro://") && !loadError.value
     ? activeTabId.value : null;
   useEffect(() => {
     if (findTab.peek() !== toolTarget) findTab.value = null;
     if (inspectorTab.peek() !== toolTarget) inspectorTab.value = null;
   }, [toolTarget]);
   let content;
-  if (activeTab.value?.loadError) {
+  if (loadError.value) {
     content = <main class="internal-page"><div class="internal-inner" role="alert">
-      <h1>Страница не открыта</h1><p>{activeTab.value.loadError}</p>
+      <h1>Страница не открыта</h1><p>{loadError.value}</p>
       <button class="secondary-btn" onClick={() => void navReload()}>Повторить</button>
     </div></main>;
   } else if (!page || page === "altro://newtab") {
@@ -354,7 +365,7 @@ export function App() {
               title={activeBookmarked.value ? "Убрать закладку · Ctrl+D" : "Добавить закладку · Ctrl+D"}
               aria-label="Закладка"
               aria-pressed={activeBookmarked.value}
-              disabled={!activeTab.value || activeTab.value.url === "altro://newtab"}
+              disabled={!page || page === "altro://newtab"}
               onClick={() => void toggleBookmark()}
             >
               <Icon name="star" size={15} class={activeBookmarked.value ? "star-filled" : undefined} />
@@ -413,7 +424,9 @@ export function App() {
       <TabContextMenu />
       <DownloadsBubble />
       {shieldOpen.value && <ShieldMenu />}
-      <UpdateNotice />
+      {whatsNewOpen.value
+        ? !sources.value && <WhatsNew />
+        : <UpdateNotice />}
       {sources.value && <Welcome profiles={sources.value} />}
       {historyClearOpen.value && (
         <ConfirmDialog

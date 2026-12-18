@@ -8,6 +8,7 @@ pub struct BrowserSnapshot {
     pub sequence: u64,
     pub search_engine: SearchEngine,
     pub history_total: usize,
+    pub records_revision: u64,
     pub extension_names: Vec<String>,
     pub tabs: Vec<TabMeta>,
     pub active_tab_id: Option<String>,

@@ -20,12 +20,14 @@ export const activeTabId = computed(() => browser.value.activeTabId);
 export const activeTab = computed(() =>
   tabs.value.find((tab) => tab.id === activeTabId.value),
 );
+export const activeUrl = computed(() => activeTab.value?.url ?? "");
 export const canBack = computed(() => activeTab.value?.canBack ?? false);
 export const canForward = computed(() => activeTab.value?.canForward ?? false);
 export const history = computed(() => browser.value.history);
 export const historyTotal = computed(() => browser.value.historyTotal ?? history.value.length);
 export const searchEngine = computed(() => browser.value.searchEngine ?? "Google");
-export const extensionNames = computed(() => browser.value.extensionNames ?? []);
+const EMPTY_NAMES: string[] = [];
+export const extensionNames = computed(() => browser.value.extensionNames ?? EMPTY_NAMES);
 export const bookmarks = computed(() => browser.value.bookmarks);
 export const downloads = computed(() => browser.value.downloads);
 export const activeDownloadCount = computed(() =>
@@ -34,7 +36,7 @@ export const activeDownloadCount = computed(() =>
 /** Общий кэш иконок по домену — им пользуется история. */
 export const favicons = computed(() => browser.value.favicons ?? {});
 export const activeBookmarked = computed(() => {
-  const url = activeTab.value?.url;
+  const url = activeUrl.value;
   return !!url && url !== "altro://newtab" && bookmarks.value.some((item) => item.url === url);
 });
 
@@ -71,6 +73,10 @@ function readTheme(): Theme {
   return window.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark";
 }
 
+function sameStrings(a: string[] = EMPTY_NAMES, b: string[] = EMPTY_NAMES): boolean {
+  return a === b || (a.length === b.length && a.every((name, i) => name === b[i]));
+}
+
 function sameRecord(a: object, b: object): boolean {
   if (a === b) return true;
   const left = a as Record<string, unknown>;
@@ -80,7 +86,7 @@ function sameRecord(a: object, b: object): boolean {
     keys.every((key) => {
       const a = left[key], b = right[key];
       if (key === "folder" && Array.isArray(a) && Array.isArray(b))
-        return a.length === b.length && a.every((name, i) => name === b[i]);
+        return sameStrings(a, b);
       return Object.hasOwn(right, key) && a === b;
     });
 }
@@ -166,6 +172,8 @@ export function applySnapshot(next: BrowserUpdate) {
   browser.value = {
     ...next,
     tabs: nextTabs,
+    extensionNames: sameStrings(previous.extensionNames, next.extensionNames)
+      ? previous.extensionNames : next.extensionNames,
     history: reuseItems(previous.history, next.history),
     bookmarks: reuseItems(previous.bookmarks, next.bookmarks),
     downloads: currentDownloads,
@@ -190,15 +198,17 @@ export function addTab(privateTab = false, fromPage = false): Promise<void> {
   creatingBlank.value++;
   window.dispatchEvent(new CustomEvent("altro:blank-input", { detail: { fromPage } }));
   return enqueueTab(async () => {
-    try { applySnapshot(await ipc.tabNew(privateTab)); }
+    try { applySnapshot(await ipc.tabNew(privateTab, browser.peek())); }
     finally { creatingBlank.value--; }
   });
 }
 
-export async function closeTab(id: string, force = false): Promise<void> {
-  let next = force ? await ipc.tabCloseForced(id) : await ipc.tabClose(id);
-  if (next.tabs.length === 0) next = await ipc.tabNew();
-  applySnapshot(next);
+export function closeTab(id: string, force = false): Promise<void> {
+  return enqueueTab(async () => {
+    const close = force ? ipc.tabCloseForced : ipc.tabClose;
+    const next = await close(id, browser.peek());
+    applySnapshot(next.tabs.length ? next : await ipc.tabNew(false, browser.peek()));
+  });
 }
 
 export async function togglePin(id: string): Promise<void> {
@@ -221,24 +231,18 @@ export async function reopenClosedTab(): Promise<void> {
   if (!closed) return;
   // Забираем запись синхронно: быстрые Ctrl+Shift+T не должны открыть одну вкладку дважды.
   closedTabs.value = closedTabs.value.slice(0, index);
-  const restoreOnError = () => {
-    closedTabs.value = [...closedTabs.value.slice(0, index), closed, ...closedTabs.value.slice(index)].slice(-50);
-  };
-  try {
-    const created = await ipc.tabNew();
-    const id = created.activeTabId;
-    if (!id) throw new Error("reopened tab has no id");
-    let next = await ipc.navTo(id, closed.url);
-    if (closed.pinned) next = await ipc.tabPin(id, true);
-    applySnapshot(next);
-  } catch (error) {
-    console.error("Не удалось восстановить вкладку", error);
-    restoreOnError();
-  }
+  return enqueueTab(async () => {
+    try {
+      applySnapshot(await ipc.tabNew(false, browser.peek(), { input: closed.url, pinned: closed.pinned }));
+    } catch (error) {
+      console.error("Не удалось восстановить вкладку", error);
+      closedTabs.value = [...closedTabs.value.slice(0, index), closed, ...closedTabs.value.slice(index)].slice(-50);
+    }
+  });
 }
 
 export function selectTab(id: string): Promise<void> {
-  return enqueueTab(async () => applySnapshot(await ipc.tabSelect(id, browser.peek().faviconRevision)));
+  return enqueueTab(async () => applySnapshot(await ipc.tabSelect(id, browser.peek())));
 }
 
 export function switchTab(action: string): Promise<void> {
@@ -251,7 +255,7 @@ export function switchTab(action: string): Promise<void> {
     if (action === "previous-tab") index = (current + list.length - 1) % list.length;
     if (action === "tab-9") index = list.length - 1;
     const target = list[index];
-    if (target && index !== current) applySnapshot(await ipc.tabSelect(target.id, browser.peek().faviconRevision));
+    if (target && index !== current) applySnapshot(await ipc.tabSelect(target.id, browser.peek()));
   });
 }
 
@@ -379,12 +383,6 @@ export async function removeBookmark(id: string): Promise<void> {
 }
 
 /** Открывает страницу в отдельной вкладке — так ведут себя внутренние страницы Chrome. */
-export async function openInNewTab(url: string, privateTab = false): Promise<void> {
-  const created = await ipc.tabNew(privateTab);
-  const id = created.activeTabId;
-  if (!id) {
-    applySnapshot(created);
-    return;
-  }
-  applySnapshot(await ipc.navTo(id, url));
+export function openInNewTab(url: string, privateTab = false): Promise<void> {
+  return enqueueTab(async () => applySnapshot(await ipc.tabNew(privateTab, browser.peek(), { input: url })));
 }

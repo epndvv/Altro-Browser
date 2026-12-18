@@ -74,7 +74,7 @@ pub(crate) struct Shield(Arc<Inner>);
 struct Inner {
     path: PathBuf,
     settings: RwLock<Settings>,
-    rules: Arc<RwLock<Arc<Rules>>>,
+    rules: Arc<RwLock<Rules>>,
     tabs: Mutex<HashMap<String, Weak<Mutex<Page>>>>,
 }
 
@@ -91,7 +91,7 @@ impl Shield {
             .ok()
             .and_then(|data| serde_json::from_slice(&data).ok())
             .unwrap_or_default();
-        let rules = Arc::new(RwLock::new(Arc::new(Rules::bundled())));
+        let rules = Arc::new(RwLock::new(Rules::bundled()));
         rules::start(dir.join("filters"), rules.clone());
         Self(Arc::new(Inner {
             path,
@@ -193,7 +193,7 @@ mod tests {
         let shield = Shield(Arc::new(Inner {
             path: path.clone(),
             settings: RwLock::default(),
-            rules: Arc::new(RwLock::new(Arc::new(Rules::bundled()))),
+            rules: Arc::new(RwLock::new(Rules::bundled())),
             tabs: Mutex::default(),
         }));
         let mut page = Page {

@@ -161,9 +161,12 @@ try {
     assert.equal(await run(`window.__TAURI_INTERNALS__.invoke('plugin:app|version')`),'0.1.1');
     console.log('PASS dismissed verified update, original browser still running');
   } else if (mode === 'confirm') {
-    assert.match(await until(() => run(`document.querySelector('.update-notice-text span')?.textContent`)), /Запущена обновлённая версия 0\.1\.2/);
-    assert.equal(await run(`window.__TAURI_INTERNALS__.invoke('plugin:app|version')`), '0.1.2');
-    console.log('Confirmed: running 0.1.2');
+    const version = await run(`window.__TAURI_INTERNALS__.invoke('plugin:app|version')`);
+    assert.equal(await until(() => run(`document.querySelector('.whats-new[open] h2')?.textContent`)), 'Что нового в Altro ' + version);
+    assert.ok(await run(`document.querySelectorAll('.whats-new li').length > 0 && !localStorage.getItem('altro.update.expected')`));
+    await run(`document.querySelector('.whats-new button').click()`);
+    await until(() => run(`!document.querySelector('.whats-new')`));
+    console.log('Confirmed: running', version);
   } else if (mode === 'inspect') {
     console.log(await run(`({focused:document.activeElement?.id,value:document.querySelector('#omnibox')?.value, notice:document.querySelector('.update-notice-text')?.innerText,tabs:document.querySelectorAll('.tab').length})`));
   } else if (mode === 'typed') {
@@ -287,7 +290,8 @@ try {
     console.log('PASS foreground/background loading, Escape, HTTP 404');
     await run(`window.dispatchEvent(new KeyboardEvent('keydown',{ctrlKey:true,key:'h',code:'KeyH'}))`);
     await until(() => run(`document.querySelectorAll('.chrome-history-row').length >= 2`));
-    assert.ok(await run(`[...document.querySelectorAll('.tab')].every((t,i,all) =>
+    // FLIP can still be moving adjacent tabs when the history rows appear.
+    await until(() => run(`[...document.querySelectorAll('.tab')].every((t,i,all) =>
       getComputedStyle(t).borderLeftWidth==='0px' && (!i || Math.abs(t.getBoundingClientRect().left-all[i-1].getBoundingClientRect().right)<0.1))`));
     await run(`document.querySelector('.history-clear').click()`);
     await until(() => run(`!!document.querySelector('.confirm-dialog')`));

@@ -23,14 +23,15 @@ pub(super) enum Block {
 
 impl Rules {
     pub fn bundled() -> Self {
-        fn engine(data: &[u8]) -> Engine {
+        fn engine(packed: &[u8]) -> Engine {
+            let data = lz4_flex::block::decompress_size_prepended(packed).expect("bundled LZ4");
             let mut engine = Engine::default();
-            engine.deserialize(data).expect("bundled filter data");
+            engine.deserialize(&data).expect("bundled filter data");
             engine
         }
         Self {
-            ads: engine(include_bytes!(concat!(env!("OUT_DIR"), "/ads.dat"))),
-            privacy: engine(include_bytes!(concat!(env!("OUT_DIR"), "/privacy.dat"))),
+            ads: engine(include_bytes!(concat!(env!("OUT_DIR"), "/ads.dat.lz4"))),
+            privacy: engine(include_bytes!(concat!(env!("OUT_DIR"), "/privacy.dat.lz4"))),
             versions: [
                 env!("VERSION_easylist").parse().unwrap(),
                 env!("VERSION_ruadlist").parse().unwrap(),
@@ -42,10 +43,10 @@ impl Rules {
     pub fn check(&self, req: &Request, ads: bool, privacy: bool) -> Option<Block> {
         // Respect exceptions across both engines. Count a request only once.
         let ad = ads.then(|| self.ads.check_network_request_subset(req, false, privacy));
-        let tracker = privacy.then(|| self.privacy.check_network_request_subset(req, false, ads));
         if ad.as_ref().is_some_and(|r| r.important) {
             return Some(Block::Ad);
         }
+        let tracker = privacy.then(|| self.privacy.check_network_request_subset(req, false, ads));
         if tracker.as_ref().is_some_and(|r| r.important) {
             return Some(Block::Tracker);
         }
@@ -67,24 +68,23 @@ impl Rules {
 
 struct List {
     url: &'static str,
-    bundled: &'static [u8],
     minimum: usize,
 }
 
+// Only the two lists sharing one engine need text fallbacks for partial updates.
+const EASYLIST: &[u8] = include_bytes!("../../filters/easylist.txt.gz");
+const RUADLIST: &[u8] = include_bytes!("../../filters/ruadlist.txt.gz");
 const LISTS: [List; 3] = [
     List {
         url: "https://easylist.to/easylist/easylist.txt",
-        bundled: include_bytes!("../../filters/easylist.txt.gz"),
         minimum: 60_000,
     },
     List {
         url: "https://easylist-downloads.adblockplus.org/ruadlist.txt",
-        bundled: include_bytes!("../../filters/ruadlist.txt.gz"),
         minimum: 20_000,
     },
     List {
         url: "https://easylist.to/easylist/easyprivacy.txt",
-        bundled: include_bytes!("../../filters/easyprivacy.txt.gz"),
         minimum: 40_000,
     },
 ];
@@ -94,11 +94,17 @@ impl List {
     fn read(&self, reader: impl Read) -> Option<(u64, String)> {
         let mut text = String::new();
         reader.take(MAX_SIZE + 1).read_to_string(&mut text).ok()?;
-        if text.len() as u64 > MAX_SIZE
-            || !text.starts_with("[Adblock Plus ")
-            || text.lines().count() < self.minimum
-            || text.lines().any(|line| line.len() > 128 * 1024)
-        {
+        if text.len() as u64 > MAX_SIZE || !text.starts_with("[Adblock Plus ") {
+            return None;
+        }
+        let mut lines = 0;
+        for line in text.lines() {
+            if line.len() > 128 * 1024 {
+                return None;
+            }
+            lines += 1;
+        }
+        if lines < self.minimum {
             return None;
         }
         let version = text
@@ -130,7 +136,7 @@ fn compile(texts: impl IntoIterator<Item = String>) -> Engine {
 
 // Only raw text is accepted from disk or the network. The fast binary
 // deserializer above is reserved for data compiled into this executable.
-fn refresh(dir: &Path, rules: &RwLock<Arc<Rules>>, bundled: [u64; 3], client: Option<&Client>) {
+fn refresh(dir: &Path, rules: &RwLock<Rules>, bundled: [u64; 3], client: Option<&Client>) {
     let mut versions = bundled;
     let mut texts: [Option<String>; 3] = Default::default();
     for (i, list) in LISTS.iter().enumerate() {
@@ -152,24 +158,36 @@ fn refresh(dir: &Path, rules: &RwLock<Arc<Rules>>, bundled: [u64; 3], client: Op
     if current == versions || (0..3).any(|i| versions[i] < current[i]) {
         return;
     }
-    let [easy, ru, privacy] = std::array::from_fn(|i| {
-        texts[i].take().unwrap_or_else(|| {
-            let mut text = String::new();
-            GzDecoder::new(LISTS[i].bundled)
-                .read_to_string(&mut text)
-                .expect("filter snapshot");
-            text
-        })
-    });
-    let next = Rules {
-        ads: compile([easy, ru]),
-        privacy: compile([privacy]),
-        versions,
+    let [easy, ru, privacy] = texts;
+    let fallback = |data: &[u8]| {
+        let mut text = String::new();
+        GzDecoder::new(data)
+            .read_to_string(&mut text)
+            .expect("filter snapshot");
+        text
     };
-    *rules.write().unwrap() = Arc::new(next);
+    let mut ads = (current[..2] != versions[..2]).then(|| {
+        compile([
+            easy.unwrap_or_else(|| fallback(EASYLIST)),
+            ru.unwrap_or_else(|| fallback(RUADLIST)),
+        ])
+    });
+    let mut trackers = privacy
+        .filter(|_| current[2] != versions[2])
+        .map(|text| compile([text]));
+
+    // Compile and drop old engines outside the lock used by WebView2 requests.
+    let mut active = rules.write().unwrap();
+    if let Some(engine) = &mut ads {
+        std::mem::swap(&mut active.ads, engine);
+    }
+    if let Some(engine) = &mut trackers {
+        std::mem::swap(&mut active.privacy, engine);
+    }
+    active.versions = versions;
 }
 
-pub(super) fn start(dir: std::path::PathBuf, rules: Arc<RwLock<Arc<Rules>>>) {
+pub(super) fn start(dir: std::path::PathBuf, rules: Arc<RwLock<Rules>>) {
     std::thread::spawn(move || {
         let bundled = rules.read().unwrap().versions;
         if fs::create_dir_all(&dir).is_err() {
@@ -180,14 +198,6 @@ pub(super) fn start(dir: std::path::PathBuf, rules: Arc<RwLock<Arc<Rules>>>) {
         // filter worker starts before the first application update check.
         #[allow(deprecated)] // rustls 0.23 marks ring as lacking post-quantum support.
         let _ = rustls::crypto::ring::default_provider().install_default();
-        let Ok(client) = Client::builder()
-            .https_only(true)
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(30))
-            .build()
-        else {
-            return;
-        };
         let stamp = dir.join("last-check");
         let day = Duration::from_secs(86400);
         loop {
@@ -199,8 +209,15 @@ pub(super) fn start(dir: std::path::PathBuf, rules: Arc<RwLock<Arc<Rules>>>) {
             if elapsed < day {
                 std::thread::sleep(day - elapsed);
             }
-            refresh(&dir, &rules, bundled, Some(&client));
-            let _ = fs::write(&stamp, []);
+            if let Ok(client) = Client::builder()
+                .https_only(true)
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(30))
+                .build()
+            {
+                refresh(&dir, &rules, bundled, Some(&client));
+                let _ = fs::write(&stamp, []);
+            }
             std::thread::sleep(day);
         }
     });
@@ -228,11 +245,46 @@ mod tests {
     }
 
     #[test]
+    fn privacy_update_preserves_ads_and_rejects_a_damaged_cache() {
+        let bundled = [202601010000; 3];
+        let rules = RwLock::new(Rules {
+            ads: compile(["||original.test^".into()]),
+            privacy: Engine::default(),
+            versions: bundled,
+        });
+        let dir = std::env::temp_dir().join(format!("altro-filters-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let file = dir.join("easyprivacy.txt");
+        let header = "[Adblock Plus 1.1]\n! Version: 202601010001\n||tracker.test^\n";
+        fs::write(&file, format!("{header}{}", "!\n".repeat(LISTS[2].minimum))).unwrap();
+        refresh(&dir, &rules, bundled, None);
+        fs::write(&file, "broken").unwrap();
+        refresh(&dir, &rules, bundled, None);
+        fs::remove_file(file).unwrap();
+        fs::remove_dir(dir).unwrap();
+
+        let active = rules.read().unwrap();
+        assert_eq!(active.versions[2], 202601010001);
+        for (url, block) in [
+            ("https://original.test/a", Block::Ad),
+            ("https://tracker.test/a", Block::Tracker),
+        ] {
+            let req = Request::new(url, "https://example.org/", "script", "GET").unwrap();
+            assert_eq!(active.check(&req, true, true), Some(block));
+        }
+    }
+
+    #[test]
     fn snapshots_match_and_have_valid_headers() {
         let rules = Rules::bundled();
+        let snapshots = [
+            EASYLIST,
+            RUADLIST,
+            include_bytes!("../../filters/easyprivacy.txt.gz"),
+        ];
         for (i, list) in LISTS.iter().enumerate() {
             assert_eq!(
-                list.read(GzDecoder::new(list.bundled)).unwrap().0,
+                list.read(GzDecoder::new(snapshots[i])).unwrap().0,
                 rules.versions[i]
             );
             assert!(list.read(&b"<html>not a filter</html>"[..]).is_none());

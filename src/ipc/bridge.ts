@@ -83,6 +83,7 @@ export interface BrowserSnapshot {
   searchEngine?: string;
   extensionNames?: string[];
   historyTotal?: number;
+  recordsRevision?: number;
   tabs: TabMeta[];
   activeTabId: string | null;
   history: HistoryEntry[];
@@ -102,6 +103,22 @@ export const HOTKEY_EVENT = "altro://hotkey";
 export const isDesktop =
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
+// Восстанавливаем пропущенные части из снимка, с которым отправлена команда.
+// Пока WebView отвечает, в store уже могло прийти более новое событие.
+async function tabCommand(command: string, args: Record<string, unknown>, known?: BrowserSnapshot) {
+  const next = await invoke<BrowserSnapshot>(command, {
+    ...args, faviconRevision: known?.faviconRevision, recordsRevision: known?.recordsRevision,
+  });
+  if (known?.recordsRevision !== undefined && next.recordsRevision === known.recordsRevision) {
+    next.history = known.history;
+    next.bookmarks = known.bookmarks;
+  }
+  if (known?.faviconRevision !== undefined && next.faviconRevision === known.faviconRevision) {
+    next.favicons = known.favicons;
+  }
+  return next;
+}
+
 const desktop = {
   pageZoom(id: string, direction: number): Promise<void> {
     return invoke<void>("page_zoom", { id, direction });
@@ -110,8 +127,8 @@ const desktop = {
     return invoke<BrowserSnapshot>("snapshot");
   },
 
-  tabNew(privateTab = false): Promise<BrowserSnapshot> {
-    return invoke<BrowserSnapshot>("tab_new", { private: privateTab });
+  tabNew(privateTab = false, known?: BrowserSnapshot, target?: { input: string; pinned?: boolean }) {
+    return tabCommand("tab_new", { private: privateTab, ...target }, known);
   },
 
   /** До шести подсказок: история и закладки, отранжированные в Rust. */
@@ -119,12 +136,12 @@ const desktop = {
     return invoke<Suggestion[]>("suggest", { query });
   },
 
-  tabClose(id: string): Promise<BrowserSnapshot> {
-    return invoke<BrowserSnapshot>("tab_close", { id });
+  tabClose(id: string, known?: BrowserSnapshot) {
+    return tabCommand("tab_close", { id }, known);
   },
 
-  tabCloseForced(id: string): Promise<BrowserSnapshot> {
-    return invoke<BrowserSnapshot>("tab_close_force", { id });
+  tabCloseForced(id: string, known?: BrowserSnapshot) {
+    return tabCommand("tab_close_force", { id }, known);
   },
 
   tabPin(id: string, pinned: boolean): Promise<BrowserSnapshot> {
@@ -139,8 +156,8 @@ const desktop = {
     return invoke<BrowserSnapshot>("tab_close_right", { id });
   },
 
-  tabSelect(id: string, faviconRevision?: number): Promise<BrowserSnapshot> {
-    return invoke<BrowserSnapshot>("tab_select", { id, faviconRevision });
+  tabSelect(id: string, known?: BrowserSnapshot) {
+    return tabCommand("tab_select", { id }, known);
   },
 
   tabMove(id: string, toIndex: number): Promise<BrowserSnapshot> {
@@ -237,6 +254,10 @@ const desktop = {
   /** Показывает завершённый файл в папке загрузок. */
   downloadShow(id: string): Promise<void> {
     return invoke<void>("download_show", { id });
+  },
+
+  openProtectionHistory(): Promise<void> {
+    return invoke<void>("open_protection_history");
   },
 };
 

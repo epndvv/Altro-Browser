@@ -43,6 +43,12 @@ function tabMark(tab: TabMeta): string {
   }
 }
 
+interface TabSlot {
+  index: number;
+  left: number;
+  element: HTMLDivElement;
+}
+
 interface DragState {
   id: string;
   pointerId: number;
@@ -50,16 +56,14 @@ interface DragState {
   strip: HTMLDivElement;
   startX: number;
   startY: number;
-  started: boolean;
-  fromIndex: number;
-  pinned: boolean;
-  pinnedCount: number;
-  order: string[];
-  /** Натуральные левые края до начала перетаскивания, без transform. */
-  lefts: Map<string, number>;
-  width: number;
-  gap: number;
-  targetIndex: number;
+  layout?: {
+    slots: TabSlot[];
+    origin: TabSlot;
+    target: TabSlot;
+    shift: number;
+    minLeft: number;
+    maxLeft: number;
+  };
 }
 
 export function TabStrip() {
@@ -103,23 +107,6 @@ export function TabStrip() {
     document.body.classList.remove("tab-dragging");
   };
 
-  /** Сдвигает соседей на ширину перетаскиваемой вкладки, освобождая место. */
-  const applyNeighborOffsets = (drag: DragState, target: number) => {
-    const shift = drag.width + drag.gap;
-    drag.order.forEach((id, index) => {
-      if (index === drag.fromIndex) return;
-      const element = tabRefs.current.get(id);
-      if (!element) return;
-      let offset = 0;
-      if (target > drag.fromIndex && index > drag.fromIndex && index <= target) {
-        offset = -shift;
-      } else if (target < drag.fromIndex && index >= target && index < drag.fromIndex) {
-        offset = shift;
-      }
-      element.style.transform = offset ? `translateX(${offset}px)` : "";
-    });
-  };
-
   const beginDragCandidate = (event: PointerEvent, tab: TabMeta) => {
     if (event.button !== 0 || settlingRef.current || dragRef.current) return;
     if ((event.target as HTMLElement | null)?.closest(".tab-close")) return;
@@ -128,19 +115,6 @@ export function TabStrip() {
     const strip = stripRef.current;
     if (!element || !strip) return;
 
-    const order = tabs.value.map((item) => item.id);
-    const fromIndex = order.indexOf(tab.id);
-    if (fromIndex < 0) return;
-
-    const lefts = new Map<string, number>();
-    order.forEach((id) => {
-      const node = tabRefs.current.get(id);
-      if (node) lefts.set(id, node.getBoundingClientRect().left);
-    });
-    const rect = element.getBoundingClientRect();
-    const gap = Number.parseFloat(getComputedStyle(strip).columnGap) || 0;
-    const pinnedCount = tabs.value.filter((item) => item.pinned).length;
-
     dragRef.current = {
       id: tab.id,
       pointerId: event.pointerId,
@@ -148,28 +122,23 @@ export function TabStrip() {
       strip,
       startX: event.clientX,
       startY: event.clientY,
-      started: false,
-      fromIndex,
-      pinned: tab.pinned,
-      pinnedCount,
-      order,
-      lefts,
-      width: rect.width,
-      gap,
-      targetIndex: fromIndex,
     };
   };
 
   /** Доводит вкладку до новой позиции и только потом меняет порядок в состоянии. */
   const settleDrag = (drag: DragState, canceled: boolean) => {
-    const target = canceled ? drag.fromIndex : drag.targetIndex;
-    const startLeft = drag.lefts.get(drag.id);
-    const targetId = drag.order[target];
-    const targetLeft = targetId === undefined ? undefined : drag.lefts.get(targetId);
-    const finalDx =
-      target === drag.fromIndex || startLeft === undefined || targetLeft === undefined
-        ? 0
-        : targetLeft - startLeft;
+    dragRef.current = null;
+    try {
+      if (drag.element.hasPointerCapture(drag.pointerId)) {
+        drag.element.releasePointerCapture(drag.pointerId);
+      }
+    } catch {
+      /* pointer уже отпущен */
+    }
+    if (!drag.layout) return;
+    const { origin, slots } = drag.layout;
+    const target = canceled ? origin : drag.layout.target;
+    const finalDx = target.left - origin.left;
 
     dragClickGuard.current = performance.now() + DRAG_CLICK_GUARD_MS;
     settlingRef.current = true;
@@ -179,22 +148,20 @@ export function TabStrip() {
     drag.element.style.transform = `translateX(${finalDx}px)`;
 
     if (canceled) {
-      drag.order.forEach((id, index) => {
-        if (index === drag.fromIndex) return;
-        const element = tabRefs.current.get(id);
-        if (element) element.style.transform = "";
-      });
+      for (const slot of slots) {
+        if (slot !== origin) slot.element.style.transform = "";
+      }
     }
 
     const complete = () => {
-      if (target === drag.fromIndex) {
+      if (target === origin) {
         clearDragVisuals();
         return;
       }
       // Разметка переставится, а layout-effect снимет transform до отрисовки —
       // поэтому вкладка не прыгает из-под курсора в старую позицию.
       finishingRef.current = true;
-      void moveTab(drag.id, target).catch((error) => {
+      void moveTab(drag.id, target.index).catch((error) => {
         console.error("Не удалось переставить вкладку", error);
         clearDragVisuals();
       });
@@ -219,9 +186,25 @@ export function TabStrip() {
       const dx = event.clientX - drag.startX;
       const dy = event.clientY - drag.startY;
 
-      if (!drag.started) {
+      if (!drag.layout) {
         if (Math.hypot(dx, dy) < DRAG_START_PX) return;
-        drag.started = true;
+        // Считываем геометрию один раз за перетаскивание и ни разу при обычном клике.
+        const list = tabs.value;
+        const pinned = list.find((tab) => tab.id === drag.id)?.pinned;
+        const slots: TabSlot[] = [];
+        list.forEach((tab, index) => {
+          if (tab.pinned !== pinned) return;
+          const element = tabRefs.current.get(tab.id);
+          if (element) slots.push({ index, left: element.getBoundingClientRect().left, element });
+        });
+        const origin = slots.find((slot) => slot.element === drag.element);
+        if (!origin) return;
+        const gap = Number.parseFloat(getComputedStyle(drag.strip).columnGap) || 0;
+        const lefts = slots.map((slot) => slot.left);
+        drag.layout = {
+          slots, origin, target: origin, shift: drag.element.getBoundingClientRect().width + gap,
+          minLeft: Math.min(...lefts), maxLeft: Math.max(...lefts),
+        };
         dragClickGuard.current = performance.now() + DRAG_CLICK_GUARD_MS;
         try {
           drag.element.setPointerCapture(event.pointerId);
@@ -235,97 +218,59 @@ export function TabStrip() {
       }
       if (event.cancelable) event.preventDefault();
 
-      // Вкладка едет только по горизонтали и не выезжает за свою группу:
-      // закреплённые остаются слева, обычные — справа.
-      const groupStart = drag.pinned ? 0 : drag.pinnedCount;
-      const groupEnd = drag.pinned
-        ? Math.max(0, drag.pinnedCount - 1)
-        : drag.order.length - 1;
-      const slots: Array<{ index: number; left: number }> = [];
-      for (let index = groupStart; index <= groupEnd; index += 1) {
-        const left = drag.lefts.get(drag.order[index]);
-        if (left !== undefined) slots.push({ index, left });
-      }
-      if (!slots.length) return;
-
-      const naturalLeft = drag.lefts.get(drag.id) ?? drag.element.getBoundingClientRect().left;
-      const minLeft = Math.min(...slots.map((slot) => slot.left));
-      const maxLeft = Math.max(...slots.map((slot) => slot.left));
-      const left = Math.min(Math.max(naturalLeft + dx, minLeft), maxLeft);
-      drag.element.style.transform = `translateX(${left - naturalLeft}px)`;
+      const { slots, origin, shift, minLeft, maxLeft } = drag.layout;
+      const left = Math.min(Math.max(origin.left + dx, minLeft), maxLeft);
+      drag.element.style.transform = `translateX(${left - origin.left}px)`;
 
       // Ближайший слот и есть новая позиция: так крайняя вкладка доезжает
       // до самого края панели, а не останавливается на полпути.
-      let insertAt = groupStart;
+      let target = origin;
       let best = Number.POSITIVE_INFINITY;
-      slots.forEach((slot) => {
+      for (const slot of slots) {
         const distance = Math.abs(slot.left - left);
         if (distance < best) {
           best = distance;
-          insertAt = slot.index;
+          target = slot;
         }
-      });
-      drag.targetIndex = insertAt;
-      applyNeighborOffsets(drag, drag.targetIndex);
-    };
-
-    const onPointerUp = (event: PointerEvent) => {
-      const drag = dragRef.current;
-      if (!drag || event.pointerId !== drag.pointerId) return;
-      dragRef.current = null;
-      try {
-        if (drag.element.hasPointerCapture(event.pointerId)) {
-          drag.element.releasePointerCapture(event.pointerId);
-        }
-      } catch {
-        /* pointer уже отпущен */
       }
-      if (drag.started) settleDrag(drag, false);
-    };
-
-    const onPointerCancel = (event: PointerEvent) => {
-      const drag = dragRef.current;
-      if (!drag || event.pointerId !== drag.pointerId) return;
-      dragRef.current = null;
-      if (drag.started) settleDrag(drag, true);
+      if (drag.layout.target === target) return;
+      drag.layout.target = target;
+      for (const { index, element } of slots) {
+        if (index === origin.index) continue;
+        let offset = 0;
+        if (index > origin.index && index <= target.index) offset = -shift;
+        if (index < origin.index && index >= target.index) offset = shift;
+        element.style.transform = offset ? `translateX(${offset}px)` : "";
+      }
     };
 
     // Захват может пропасть без pointerup (например, вкладку убрал хром):
     // тогда перетаскивание аккуратно отменяется.
-    const onLostPointerCapture = (event: PointerEvent) => {
+    const onPointerEnd = (event: PointerEvent) => {
       const drag = dragRef.current;
       if (!drag || event.pointerId !== drag.pointerId) return;
-      dragRef.current = null;
-      if (drag.started) settleDrag(drag, true);
+      settleDrag(drag, event.type !== "pointerup");
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       const drag = dragRef.current;
-      if (!drag?.started) return;
+      if (!drag?.layout) return;
       event.preventDefault();
       event.stopPropagation();
-      dragRef.current = null;
-      try {
-        if (drag.element.hasPointerCapture(drag.pointerId)) {
-          drag.element.releasePointerCapture(drag.pointerId);
-        }
-      } catch {
-        /* pointer уже отпущен */
-      }
       settleDrag(drag, true);
     };
 
     window.addEventListener("pointermove", onPointerMove);
-    window.addEventListener("pointerup", onPointerUp);
-    window.addEventListener("pointercancel", onPointerCancel);
-    window.addEventListener("lostpointercapture", onLostPointerCapture);
+    window.addEventListener("pointerup", onPointerEnd);
+    window.addEventListener("pointercancel", onPointerEnd);
+    window.addEventListener("lostpointercapture", onPointerEnd);
     window.addEventListener("keydown", onKeyDown, true);
     return () => {
       window.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("pointerup", onPointerUp);
-      window.removeEventListener("pointercancel", onPointerCancel);
-      window.removeEventListener("lostpointercapture", onLostPointerCapture);
+      window.removeEventListener("pointerup", onPointerEnd);
+      window.removeEventListener("pointercancel", onPointerEnd);
+      window.removeEventListener("lostpointercapture", onPointerEnd);
       window.removeEventListener("keydown", onKeyDown, true);
       if (settleTimer.current !== null) {
         window.clearTimeout(settleTimer.current);
@@ -519,7 +464,7 @@ export function TabStrip() {
               onAuxClick={(event) => {
                 if (event.button !== 1) return;
                 event.preventDefault();
-                requestClose(tab.id);
+                if (!tab.pinned) requestClose(tab.id);
               }}
               onKeyDown={(event) => {
                 if (event.key === "Enter" || event.key === " ") {

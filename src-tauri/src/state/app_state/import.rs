@@ -149,7 +149,7 @@ impl AppState {
         data.next_record_id = store.next_record_id;
         data.next_download_id = store.next_download_id;
         data.bookmarks = store.bookmarks;
-        data.suggestions = None;
+        data.records_changed();
         data.history = store.history;
         data.downloads = store.downloads;
         data.next_id = next;

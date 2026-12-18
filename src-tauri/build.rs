@@ -36,6 +36,7 @@ fn build_filters() {
             set.add_filter_list(text, Default::default());
         }
         let bytes = adblock::Engine::new_with_filter_set(set).serialize();
-        fs::write(out.join(format!("{name}.dat")), bytes).unwrap();
+        let packed = lz4_flex::block::compress_prepend_size(&bytes);
+        fs::write(out.join(format!("{name}.dat.lz4")), packed).unwrap();
     }
 }

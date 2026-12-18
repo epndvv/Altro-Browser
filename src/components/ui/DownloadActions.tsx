@@ -1,12 +1,15 @@
 import { useState } from "preact/hooks";
-import type { DownloadEntry } from "../../ipc/bridge";
+import { ipc, type DownloadEntry } from "../../ipc/bridge";
 import {
   cancelDownload,
   deleteDownload,
   openDownload,
+  openInNewTab,
   pauseDownload,
+  removeDownload,
   resumeDownload,
   showDownloadInFolder,
+  tabs,
 } from "../../store/app";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Icon } from "./Icon";
@@ -17,6 +20,55 @@ import { Icon } from "./Icon";
  */
 export function DownloadActions({ item }: { item: DownloadEntry }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  if (item.state === "failed" && item.failureReason === "antivirus") {
+    const url = URL.canParse(item.url) ? new URL(item.url) : null;
+    const retryable = url && ["http:", "https:"].includes(url.protocol) && !url.username && !url.password;
+    async function run(action: () => Promise<void>, failure: string) {
+      if (busy) return;
+      setBusy(true);
+      setError("");
+      try {
+        await action();
+      } catch {
+        setError(failure);
+      } finally {
+        setBusy(false);
+      }
+    }
+
+    return (
+      <>
+        <span class="download-status">Файл может представлять угрозу для компьютера.</span>
+        <div class="download-actions download-blocked-actions">
+          {retryable && (
+            <button class="download-open" type="button" disabled={busy}
+              title="Открыть ссылку заново. Антивирус снова проверит файл."
+              onClick={() => void run(() => {
+                const source = tabs.peek().find((tab) => tab.id === item.tabId);
+                return openInNewTab(url.href, source ? !!source.private : true);
+              }, "Не удалось открыть ссылку. Повторите загрузку с сайта.")}>
+              Повторить загрузку
+            </button>
+          )}
+          <button class="download-open" type="button" disabled={busy}
+            title="Открыть журнал защиты Windows"
+            onClick={() => void run(() => ipc.openProtectionHistory(), "Не удалось открыть журнал защиты Windows.")}>
+            Подробнее
+          </button>
+          <button class="download-show is-danger" type="button" disabled={busy}
+            title="Удалить из списка" aria-label="Удалить из списка"
+            onClick={() => void run(() => removeDownload(item.id), "Не удалось удалить запись.")}>
+            <Icon name="trash" size={13} />
+          </button>
+        </div>
+        {!retryable && <span class="download-status">Повторите загрузку с исходного сайта.</span>}
+        {error && <span role="alert" class="download-status is-failed">{error}</span>}
+      </>
+    );
+  }
 
   if (item.state === "active" || item.state === "paused") {
     return (

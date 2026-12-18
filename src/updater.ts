@@ -10,9 +10,22 @@ const updateVersion = signal("");
 export const runningVersion = signal("");
 const updateError = signal("");
 export const updateNoticeOpen = signal(false);
+export const whatsNewOpen = signal(false);
 let verified: Update | undefined;
 let inFlight: Promise<void> | undefined;
 const pendingKey = "altro.update.expected";
+const lastVersionKey = "altro.update.lastVersion";
+
+// The updater sets expected before restart. Manual installations only
+// have the previous version, and a fresh profile has neither.
+export function shouldShowChanges(version: string, previous: string | null, expected: string | null) {
+  if (expected) return expected === version;
+  if (!previous || !/^\d+\.\d+\.\d+$/.test(previous)) return false;
+  const old = previous.split(".").map(Number);
+  const current = version.split(".").map(Number);
+  const changed = current.findIndex((part, i) => part !== old[i]);
+  return changed >= 0 && current[changed] > old[changed];
+}
 
 function record(stage: string, code: string) {
   return invoke("update_diagnostic", { stage, code, version: updateVersion.value }).catch(() => {});
@@ -112,13 +125,16 @@ export function startUpdateChecks(): () => void {
   void getVersion().then(version => {
     runningVersion.value = version;
     const expected = localStorage.getItem(pendingKey);
+    const previous = localStorage.getItem(lastVersionKey);
+    whatsNewOpen.value = shouldShowChanges(version, previous, expected);
+    localStorage.setItem(lastVersionKey, version);
     if (!expected) return;
     localStorage.removeItem(pendingKey);
     updateVersion.value = expected;
     const matches = version === expected;
     updatePhase.value = matches ? "installed" : "error";
     if (!matches) updateError.value = `Установка не подтверждена: запущена ${version}, ожидалась ${expected}. Повторите проверку.`;
-    updateNoticeOpen.value = true;
+    updateNoticeOpen.value = !matches;
     void record("restart", matches ? "confirmed" : "version-mismatch");
   }).catch(() => void record("restart", "unavailable"));
   const auto = () => { if (!updateNoticeOpen.value) void checkForUpdates({ automatic: true }); };

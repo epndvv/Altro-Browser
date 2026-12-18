@@ -33,20 +33,29 @@
     for (const name of element.classList) add(name, classes);
   }
   function scan(node) {
-    if (node.nodeType !== Node.ELEMENT_NODE) return;
     collect(node);
+    if (!node.firstElementChild || seen.size >= 4096) return;
     for (const element of node.querySelectorAll("[class],[id]")) {
       if (seen.size >= 4096) break;
       collect(element);
     }
   }
+  scan(document.documentElement);
+  if (seen.size >= 4096) return;
   const observer = new MutationObserver(records => {
+    // A framework can append a parent and then its children in the same batch.
+    let scanned;
     for (const record of records) {
-      if (record.type === "attributes") collect(record.target);
-      else for (const node of record.addedNodes) scan(node);
+      if (record.type === "attributes") {
+        if (!scanned?.contains(record.target)) collect(record.target);
+      } else for (const node of record.addedNodes) {
+        if (node.nodeType !== Node.ELEMENT_NODE || scanned?.contains(node)) continue;
+        scan(node);
+        if (seen.size >= 4096) break;
+        if (node.firstElementChild) scanned = node;
+      }
       if (seen.size >= 4096) { observer.disconnect(); break; }
     }
   });
   observer.observe(document, {subtree: true, childList: true, attributes: true, attributeFilter: ["class", "id"]});
-  scan(document.documentElement);
 }

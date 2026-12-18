@@ -242,36 +242,52 @@ pub async fn suggest(state: State<'_, AppState>, query: String) -> AppResult<Vec
 
 #[tauri::command]
 pub async fn tab_new(
+    favicon_revision: Option<u64>,
+    records_revision: Option<u64>,
     state: State<'_, AppState>,
+    app: AppHandle,
     private: Option<bool>,
+    input: Option<String>,
+    pinned: Option<bool>,
 ) -> AppResult<BrowserSnapshot> {
-    if private.unwrap_or(false) {
-        state.create_private_tab()?;
+    let tab = if private.unwrap_or(false) {
+        state.create_private_tab()?
     } else {
-        state.create_tab()?;
+        state.create_tab()?
+    };
+    // Активная вкладка может смениться во время создания WebView2.
+    if let Some(input) = input {
+        state.navigate(app, &tab.id, &input)?;
     }
-    state.snapshot()
+    if pinned == Some(true) {
+        state.set_pinned(&tab.id, true)?;
+    }
+    state.snapshot_for_tab(favicon_revision, records_revision)
 }
 
 #[tauri::command]
 pub async fn tab_close(
+    favicon_revision: Option<u64>,
+    records_revision: Option<u64>,
     state: State<'_, AppState>,
     app: AppHandle,
     id: String,
 ) -> AppResult<BrowserSnapshot> {
-    state.close_unpinned_tab_loaded(app, &id)?;
-    state.snapshot()
+    state.close_tab_loaded(app, &id, false)?;
+    state.snapshot_for_tab(favicon_revision, records_revision)
 }
 
 /// Пункт «Закрыть» в контекстном меню может закрыть и закреплённую вкладку.
 #[tauri::command]
 pub async fn tab_close_force(
+    favicon_revision: Option<u64>,
+    records_revision: Option<u64>,
     state: State<'_, AppState>,
     app: AppHandle,
     id: String,
 ) -> AppResult<BrowserSnapshot> {
-    state.close_tab_loaded(app, &id)?;
-    state.snapshot()
+    state.close_tab_loaded(app, &id, true)?;
+    state.snapshot_for_tab(favicon_revision, records_revision)
 }
 
 #[tauri::command]
@@ -311,12 +327,13 @@ pub async fn tab_close_right(
 #[tauri::command]
 pub async fn tab_select(
     favicon_revision: Option<u64>,
+    records_revision: Option<u64>,
     state: State<'_, AppState>,
     app: AppHandle,
     id: String,
 ) -> AppResult<BrowserSnapshot> {
     state.select_tab_loaded(app, &id)?;
-    state.snapshot_for_tab(favicon_revision)
+    state.snapshot_for_tab(favicon_revision, records_revision)
 }
 
 /// Меняет только порядок вкладок. WebView не пересоздаётся и не перезагружается.
@@ -463,9 +480,7 @@ pub async fn downloads_clear(
     // Убирая список, останавливаем живые операции: иначе они продолжат
     // качаться без записи и без единой кнопки управления.
     for path in state.active_download_paths()? {
-        if run_download_action(&app, &path, DownloadAction::Cancel) {
-            webview_tweaks::forget_download_operation(&path);
-        }
+        run_download_action(&app, &path, DownloadAction::Cancel);
     }
     state.clear_downloads()?;
     state.snapshot()
@@ -479,9 +494,7 @@ pub async fn downloads_remove(
 ) -> AppResult<BrowserSnapshot> {
     // Активную загрузку нельзя просто «спрятать»: сначала отменяем операцию.
     if let Ok(path) = state.active_download_path(&id) {
-        if run_download_action(&app, &path, DownloadAction::Cancel) {
-            webview_tweaks::forget_download_operation(&path);
-        }
+        run_download_action(&app, &path, DownloadAction::Cancel);
     }
     state.remove_download(&id)?;
     state.snapshot()
@@ -526,10 +539,7 @@ pub async fn download_cancel(
 ) -> AppResult<BrowserSnapshot> {
     let path = state.active_download_path(&id)?;
     state.mark_download_cancelled(&id)?;
-    if run_download_action(&app, &path, DownloadAction::Cancel) {
-        // Отменённую операцию уже не возобновить — handle больше не нужен.
-        webview_tweaks::forget_download_operation(&path);
-    }
+    run_download_action(&app, &path, DownloadAction::Cancel);
     state.snapshot()
 }
 
@@ -557,6 +567,22 @@ pub async fn download_open(state: State<'_, AppState>, id: String) -> AppResult<
 #[tauri::command]
 pub async fn download_show(state: State<'_, AppState>, id: String) -> AppResult<()> {
     open_download(&state.completed_download_path(&id)?, OpenMode::Folder)
+}
+
+#[tauri::command]
+pub async fn open_protection_history() -> AppResult<()> {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::{core::w, Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL}};
+        // Only launch this fixed system page. Never accept a URI from a download.
+        let result = unsafe {
+            ShellExecuteW(None, w!("open"), w!("windowsdefender://fullhistory/"), None, None, SW_SHOWNORMAL)
+        };
+        if result.0 as isize > 32 {
+            return Ok(());
+        }
+    }
+    Err(AppError::new("Не удалось открыть журнал защиты Windows"))
 }
 
 #[cfg(test)]

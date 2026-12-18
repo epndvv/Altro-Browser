@@ -70,22 +70,6 @@ pub struct FetchedIcon {
     pub quality: u32,
 }
 
-/// Подробности загрузки — для сетевого теста и диагностики. В обычной
-/// работе эти поля никто не читает, поэтому лишнее предупреждение не нужно.
-#[derive(Debug, Clone)]
-#[allow(dead_code)]
-pub struct IconReport {
-    pub icon: FetchedIcon,
-    pub page_url: String,
-    pub page_status: u16,
-    pub page_bytes: usize,
-    pub candidates: usize,
-    pub icon_url: String,
-    pub icon_status: u16,
-    pub icon_bytes: usize,
-    pub format: &'static str,
-}
-
 /// Общий отсчёт времени на одну загрузку иконки.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Deadline {
@@ -627,9 +611,13 @@ pub(crate) fn data_url_dimensions(data_url: &str) -> Option<(Option<u32>, Option
 
 struct Loaded {
     icon: FetchedIcon,
+    #[cfg(test)]
     url: String,
+    #[cfg(test)]
     status: u16,
+    #[cfg(test)]
     bytes: usize,
+    #[cfg(test)]
     format: &'static str,
 }
 
@@ -639,7 +627,7 @@ fn fetch_icon(url: &Url, deadline: Deadline) -> Option<Loaded> {
         return None;
     }
     let mime = response.content_type.as_str();
-    let (width, height, quality, format) = match mime {
+    let (width, height, quality, _format) = match mime {
         "image/png" => {
             let (w, h) = png_size(&response.body)?;
             (Some(w), Some(h), w.max(h), "png")
@@ -674,21 +662,20 @@ fn fetch_icon(url: &Url, deadline: Deadline) -> Option<Loaded> {
             height,
             quality,
         },
+        #[cfg(test)]
         url: url.to_string(),
+        #[cfg(test)]
         status: response.status,
+        #[cfg(test)]
         bytes: response.body.len(),
-        format,
+        #[cfg(test)]
+        format: _format,
     })
 }
 
 /// Лучшая доступная иконка сайта: apple-touch-icon, крупный rel=icon,
 /// SVG или иконка из web manifest. Без сторонних сервисов.
 pub fn best_icon(page_url: &str) -> Option<FetchedIcon> {
-    best_icon_report(page_url).map(|report| report.icon)
-}
-
-/// То же, но с подробностями загрузки — для сетевого теста.
-pub fn best_icon_report(page_url: &str) -> Option<IconReport> {
     // Бюджет начинается до ожидания очереди: вся операция, включая
     // ожидание загрузчика, укладывается в общий лимит времени.
     let deadline = Deadline::new();
@@ -709,7 +696,7 @@ pub fn is_fetching(page_url: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn best_icon_locked(page_url: &str, deadline: Deadline) -> Option<IconReport> {
+fn best_icon_locked(page_url: &str, deadline: Deadline) -> Option<FetchedIcon> {
     // Тот же адрес уже грузится или недавно не удался: не повторяем.
     if failed_recently(page_url) || !begin_fetch(page_url) {
         return None;
@@ -722,7 +709,7 @@ fn best_icon_locked(page_url: &str, deadline: Deadline) -> Option<IconReport> {
     result
 }
 
-fn best_icon_inner(page_url: &str, deadline: Deadline) -> Option<IconReport> {
+fn best_icon_inner(page_url: &str, deadline: Deadline) -> Option<FetchedIcon> {
     let page = Url::parse(page_url).ok()?;
     if !is_public_url(&page) {
         return None;
@@ -731,6 +718,7 @@ fn best_icon_inner(page_url: &str, deadline: Deadline) -> Option<IconReport> {
     if !(200..300).contains(&html.status) {
         return None;
     }
+    #[cfg(test)]
     let page_bytes = html.body.len();
     let text = String::from_utf8_lossy(&html.body);
     let mut candidates = extract_candidates(&text, &page);
@@ -748,6 +736,7 @@ fn best_icon_inner(page_url: &str, deadline: Deadline) -> Option<IconReport> {
     candidates.sort_by_key(|item| std::cmp::Reverse(item.score));
     candidates.dedup_by(|a, b| a.url.as_str() == b.url.as_str());
     candidates.truncate(MAX_CANDIDATES);
+    #[cfg(test)]
     let candidate_count = candidates.len();
 
     let mut best: Option<Loaded> = None;
@@ -770,17 +759,13 @@ fn best_icon_inner(page_url: &str, deadline: Deadline) -> Option<IconReport> {
     }
 
     let best = best?;
-    Some(IconReport {
-        icon: best.icon,
-        page_url: page.to_string(),
-        page_status: html.status,
-        page_bytes,
-        candidates: candidate_count,
-        icon_url: best.url,
-        icon_status: best.status,
-        icon_bytes: best.bytes,
-        format: best.format,
-    })
+    #[cfg(test)]
+    println!(
+        "{page_url}: страница {} ({page_bytes} Б), кандидатов {candidate_count}, иконка {} -> {} {}x{} {} Б ({})",
+        html.status, best.url, best.status, best.icon.width.unwrap_or(0),
+        best.icon.height.unwrap_or(0), best.bytes, best.format,
+    );
+    Some(best.icon)
 }
 
 #[cfg(windows)]
@@ -1323,21 +1308,7 @@ mod tests {
             "https://youtube.com",
             "https://mail.yandex.ru",
         ] {
-            let Some(report) = best_icon_report(target) else {
-                panic!("иконка для {target} не найдена");
-            };
-            println!(
-                "{target}: страница {} ({} Б), кандидатов {}, иконка {} -> {} {}x{} {} Б ({})",
-                report.page_status,
-                report.page_bytes,
-                report.candidates,
-                report.icon_url,
-                report.icon_status,
-                report.icon.width.unwrap_or(0),
-                report.icon.height.unwrap_or(0),
-                report.icon_bytes,
-                report.format,
-            );
+            assert!(best_icon(target).is_some(), "иконка для {target} не найдена");
         }
     }
 }

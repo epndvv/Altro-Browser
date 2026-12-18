@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { applySnapshot, applyTheme, clearHistory, extensionNames, historyTotal, paletteOpen, searchEngine, theme } from "../../store/app";
-import { checkForUpdates, runningVersion, updatePhase, updateStatusText } from "../../updater";
+import { checkForUpdates, runningVersion, updatePhase, updateStatusText, whatsNewOpen } from "../../updater";
 import { Icon } from "../ui/Icon";
 import { showImport } from "../Welcome";
 import { isDesktop, type BrowserSnapshot } from "../../ipc/bridge";
@@ -121,6 +121,11 @@ export function SettingsPage() {
             <span>
               <strong>Версия браузера {runningVersion.value}</strong>
               <small>{updateStatusText()}</small>
+              {runningVersion.value && (
+                <button class="text-btn changes-link" type="button" onClick={() => (whatsNewOpen.value = true)}>
+                  Что нового
+                </button>
+              )}
             </span>
             <button
               class="secondary-btn"

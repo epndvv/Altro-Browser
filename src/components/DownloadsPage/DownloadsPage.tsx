@@ -13,7 +13,6 @@ import { Icon, type IconName } from "../ui/Icon";
 
 const DOWNLOAD_DAY_HEIGHT = 32;
 const DOWNLOAD_ROW_HEIGHT = 118;
-const VIRTUALIZE_AFTER = 240;
 
 type DownloadRow =
   | { type: "day"; key: string; label: string }
@@ -59,11 +58,7 @@ export function DownloadsPage() {
     return next;
   }, [items]);
 
-  const virtual = useVirtualWindow<HTMLElement>({
-    count: rows.length,
-    rowHeight: (index) => (rows[index]?.type === "day" ? DOWNLOAD_DAY_HEIGHT : DOWNLOAD_ROW_HEIGHT),
-    threshold: VIRTUALIZE_AFTER,
-  });
+  const virtual = useVirtualWindow(rows, DOWNLOAD_DAY_HEIGHT, DOWNLOAD_ROW_HEIGHT);
   const visibleRows = rows.slice(virtual.start, virtual.end);
 
   return (

@@ -9,51 +9,29 @@ pub enum DownloadAction {
 }
 
 #[cfg(windows)]
-use std::{
-    collections::HashMap,
-    sync::{Mutex, OnceLock},
-};
+use std::{cell::RefCell, collections::HashMap};
+#[cfg(windows)]
+use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2DownloadOperation;
 
-/// COM-объект операции привязан к UI-потоку WebView2, поэтому вызывать его
-/// методы можно только через `AppHandle::run_on_main_thread`. Обёртка нужна лишь
-/// для хранения в общем реестре, доступ к ней всегда идёт с главного потока.
+// Ссылки COM создаются и освобождаются только в UI-потоке WebView2.
 #[cfg(windows)]
-struct OperationHandle(
-    webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2DownloadOperation,
-);
-
-#[cfg(windows)]
-unsafe impl Send for OperationHandle {}
-#[cfg(windows)]
-unsafe impl Sync for OperationHandle {}
-
-#[cfg(windows)]
-fn download_operations() -> &'static Mutex<HashMap<String, OperationHandle>> {
-    static OPERATIONS: OnceLock<Mutex<HashMap<String, OperationHandle>>> = OnceLock::new();
-    OPERATIONS.get_or_init(|| Mutex::new(HashMap::new()))
+thread_local! {
+    static OPERATIONS: RefCell<HashMap<String, ICoreWebView2DownloadOperation>> = RefCell::default();
 }
 
 #[cfg(windows)]
-fn remember_download_operation(
-    path: &str,
-    operation: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2DownloadOperation,
-) {
-    if path.is_empty() {
-        return;
-    }
-    if let Ok(mut map) = download_operations().lock() {
-        map.insert(path.to_string(), OperationHandle(operation.clone()));
-    }
+fn current_operation(path: &str, operation: &ICoreWebView2DownloadOperation) -> bool {
+    path.is_empty() || OPERATIONS.with(|ops| ops.borrow().get(path) == Some(operation))
 }
 
-/// Снимает операцию после завершения/отмены: handle больше не нужен.
-pub fn forget_download_operation(path: &str) {
-    #[cfg(windows)]
-    if let Ok(mut map) = download_operations().lock() {
-        map.remove(path);
-    }
-    #[cfg(not(windows))]
-    let _ = path;
+#[cfg(windows)]
+fn forget_download_operation(path: &str, operation: &ICoreWebView2DownloadOperation) {
+    OPERATIONS.with(|ops| {
+        let mut ops = ops.borrow_mut();
+        if ops.get(path) == Some(operation) {
+            ops.remove(path);
+        }
+    });
 }
 
 /// Pause/Resume/Cancel по пути операции. Вызывать только на главном потоке.
@@ -61,20 +39,20 @@ pub fn forget_download_operation(path: &str) {
 pub fn control_download(path: &str, action: DownloadAction) -> bool {
     // Клонируем handle и отпускаем реестр до COM-вызова: StateChanged может
     // прийти синхронно изнутри Pause/Resume/Cancel и попытаться снять операцию.
-    let operation = {
-        let Ok(map) = download_operations().lock() else {
-            return false;
-        };
-        let Some(handle) = map.get(path) else {
-            return false;
-        };
-        handle.0.clone()
+    let Some(operation) = OPERATIONS.with(|ops| ops.borrow().get(path).cloned()) else {
+        return false;
     };
     unsafe {
         match action {
             DownloadAction::Pause => operation.Pause().is_ok(),
             DownloadAction::Resume => operation.Resume().is_ok(),
-            DownloadAction::Cancel => operation.Cancel().is_ok(),
+            DownloadAction::Cancel => {
+                if operation.Cancel().is_err() {
+                    return false;
+                }
+                forget_download_operation(path, &operation);
+                true
+            }
         }
     }
 }
@@ -606,7 +584,9 @@ pub fn track_download_progress(
                 let path = take_pwstr(result);
 
                 // Управление (пауза/продолжение/отмена) идёт по тому же пути.
-                remember_download_operation(&path, &operation);
+                if !path.is_empty() {
+                    OPERATIONS.with(|ops| ops.borrow_mut().insert(path.clone(), operation.clone()));
+                }
 
                 let progress_state = state.clone();
                 let progress_url = url.clone();
@@ -620,6 +600,10 @@ pub fn track_download_progress(
                         let Some(active) = active else {
                             return Ok(());
                         };
+                        // Запоздалое событие отменённой загрузки не должно завершить её повтор.
+                        if !current_operation(&finish_path, &active) {
+                            return Ok(());
+                        }
                         let mut download_state = COREWEBVIEW2_DOWNLOAD_STATE::default();
                         active.State(&mut download_state)?;
                         if download_state == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS {
@@ -639,7 +623,7 @@ pub fn track_download_progress(
                                 &final_path,
                                 true,
                             );
-                            forget_download_operation(&final_path);
+                            forget_download_operation(&final_path, &active);
                         } else {
                             // Пауза и отмена уже выставили своё состояние в Rust;
                             // для сетевой ошибки запись станет failed.
@@ -656,7 +640,7 @@ pub fn track_download_progress(
                             // Прерванную, но возобновляемую операцию оставляем:
                             // кнопка «Продолжить» вызывает Resume на этом handle.
                             if !resumable {
-                                forget_download_operation(&final_path);
+                                forget_download_operation(&final_path, &active);
                             }
                         }
                         Ok(())
@@ -670,6 +654,9 @@ pub fn track_download_progress(
                         let Some(active) = active else {
                             return Ok(());
                         };
+                        if !current_operation(&progress_path, &active) {
+                            return Ok(());
+                        }
                         let mut received = 0i64;
                         let mut total = 0i64;
                         active.BytesReceived(&mut received)?;
@@ -727,8 +714,9 @@ pub fn track_favicon(
         };
 
         let mut token = 0i64;
-        let favicon_core = core15.clone();
-        let handler = FaviconChangedEventHandler::create(Box::new(move |_, _| {
+        let handler = FaviconChangedEventHandler::create(Box::new(move |sender, _| {
+            let Some(sender) = sender else { return Ok(()) };
+            let favicon_core = sender.cast::<ICoreWebView2_15>()?;
             let icon_state = state.clone();
             let icon_id = tab_id.clone();
 
@@ -763,7 +751,6 @@ pub fn track_favicon(
                     base64::engine::general_purpose::STANDARD.encode(&bytes)
                 );
                 let _ = icon_state.set_favicon(&icon_id, &data_url);
-                icon_state.schedule_emit();
                 Ok(())
             }));
 
@@ -829,80 +816,35 @@ const FORM_PROBE_SCRIPT: &str = r#"
 })();
 "#;
 
-/// Продолжает WebView2 после сна. Это не перезагрузка: страница, история и
-/// позиция скролла остаются теми же, WebView2 просто снимает паузу.
+/// При показе возвращаем обычный режим памяти до возобновления страницы.
 #[cfg(windows)]
-pub fn resume(webview: &tauri::Webview<tauri::Wry>) {
-    use tauri::webview::PlatformWebview;
+pub fn set_page_activity(webview: &tauri::Webview<tauri::Wry>, visible: bool, resume: bool) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2_19, ICoreWebView2_3, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        ICoreWebView2_19, ICoreWebView2_3, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
     };
     use windows::core::Interface;
 
-    let _ = webview.with_webview(|platform: PlatformWebview| unsafe {
-        if let Ok(core) = platform.controller().CoreWebView2() {
-            // Сначала возвращаем обычный уровень памяти, потом снимаем паузу.
-            if let Ok(core19) = core.cast::<ICoreWebView2_19>() {
-                let _ =
-                    core19.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
-            }
-            if let Ok(core3) = core.cast::<ICoreWebView2_3>() {
-                let _ = core3.Resume();
+    let _ = webview.with_webview(move |platform| unsafe {
+        let Ok(core) = platform.controller().CoreWebView2() else { return };
+        if let Ok(memory) = core.cast::<ICoreWebView2_19>() {
+            let level = if visible {
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+            } else {
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+            };
+            let _ = memory.SetMemoryUsageTargetLevel(level);
+        }
+        if resume {
+            if let Ok(sleep) = core.cast::<ICoreWebView2_3>() {
+                let _ = sleep.Resume();
             }
         }
     });
 }
 
 #[cfg(not(windows))]
-pub fn resume(_webview: &tauri::Webview<tauri::Wry>) {}
-
-/// Возвращает WebView2 обычный уровень памяти после неудавшегося усыпления.
-/// Нужен, когда `TrySuspend` отказал: вкладка остаётся работать, и низкий
-/// уровень памяти ей больше не нужен.
-#[cfg(windows)]
-pub fn restore_memory(webview: &tauri::Webview<tauri::Wry>) {
-    use tauri::webview::PlatformWebview;
-    use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
-    };
-    use windows::core::Interface;
-
-    let _ = webview.with_webview(|platform: PlatformWebview| unsafe {
-        if let Ok(core) = platform.controller().CoreWebView2() {
-            if let Ok(core19) = core.cast::<ICoreWebView2_19>() {
-                let _ =
-                    core19.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
-            }
-        }
-    });
-}
-
-#[cfg(not(windows))]
-pub fn restore_memory(_webview: &tauri::Webview<tauri::Wry>) {}
-
-/// As soon as a tab goes to the background, tell WebView2 to prefer a lower
-/// memory footprint. This is cheaper and less disruptive than full suspend;
-/// the existing suspend timer may still pause the page later.
-#[cfg(windows)]
-pub fn lower_memory(webview: &tauri::Webview<tauri::Wry>) {
-    use tauri::webview::PlatformWebview;
-    use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
-    };
-    use windows::core::Interface;
-
-    let _ = webview.with_webview(|platform: PlatformWebview| unsafe {
-        if let Ok(core) = platform.controller().CoreWebView2() {
-            if let Ok(core19) = core.cast::<ICoreWebView2_19>() {
-                let _ =
-                    core19.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
-            }
-        }
-    });
-}
-
-#[cfg(not(windows))]
-pub fn lower_memory(_webview: &tauri::Webview<tauri::Wry>) {}
+pub fn set_page_activity(_webview: &tauri::Webview<tauri::Wry>, _visible: bool, _resume: bool) {}
 
 /// Проверяет звук и форму и, если всё спокойно, пытается усыпить WebView2.
 /// Любая ошибка или старый WebView2 просто оставляют вкладку работать.

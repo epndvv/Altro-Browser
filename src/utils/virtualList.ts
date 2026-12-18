@@ -1,94 +1,66 @@
-import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 
-interface VirtualWindowOptions {
-  count: number;
-  rowHeight: number | ((index: number) => number);
-  threshold?: number;
-  overscan?: number;
+const THRESHOLD = 240;
+const OVERSCAN = 8;
+
+export function rangeFor(offsets: Float64Array, scrollTop: number, viewportHeight: number) {
+  // На точной границе оставляем верхнюю строку видимой, как при дробной прокрутке.
+  function lowerBound(y: number) {
+    let low = 0, high = offsets.length;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (offsets[mid] < y) low = mid + 1;
+      else high = mid;
+    }
+    return low;
+  }
+  const start = Math.max(0, lowerBound(scrollTop) - 1 - OVERSCAN);
+  const end = Math.max(start + OVERSCAN * 2, lowerBound(scrollTop + viewportHeight));
+  return { start, end: Math.min(offsets.length - 1, end + OVERSCAN) };
 }
 
-function heightAt(rowHeight: VirtualWindowOptions["rowHeight"], index: number): number {
-  return typeof rowHeight === "function" ? rowHeight(index) : rowHeight;
-}
-
-function offsetOf(rowHeight: VirtualWindowOptions["rowHeight"], index: number): number {
-  if (typeof rowHeight === "number") return index * rowHeight;
-
-  let offset = 0;
-  for (let i = 0; i < index; i += 1) offset += rowHeight(i);
-  return offset;
-}
-
-function rangeFor(
-  rowHeight: VirtualWindowOptions["rowHeight"],
-  count: number,
-  scrollTop: number,
-  viewportHeight: number,
-  overscan: number,
+/** У истории и загрузок два типа строк с известной высотой. */
+export function useVirtualWindow(
+  rows: { type: "day" | "entry" }[],
+  dayHeight: number,
+  entryHeight: number,
 ) {
-  if (typeof rowHeight === "number") {
-    const visible = Math.ceil(viewportHeight / rowHeight);
-    const start = Math.max(0, Math.floor(scrollTop / rowHeight) - overscan);
-    return { start, end: Math.min(count, start + visible + overscan * 2) };
-  }
-
-  let start = 0;
-  let offset = 0;
-  while (start < count && offset + heightAt(rowHeight, start) < scrollTop) {
-    offset += heightAt(rowHeight, start);
-    start += 1;
-  }
-  start = Math.max(0, start - overscan);
-
-  let end = start;
-  let endOffset = offsetOf(rowHeight, start);
-  const limit = scrollTop + viewportHeight;
-  while (end < count && (endOffset < limit || end - start < overscan * 2)) {
-    endOffset += heightAt(rowHeight, end);
-    end += 1;
-  }
-
-  return { start, end: Math.min(count, end + overscan) };
-}
-
-/**
- * Tiny fixed/known-row virtualization for internal browser pages.
- * Keeps long history/download lists cheap without pulling a list library.
- */
-export function useVirtualWindow<T extends HTMLElement = HTMLElement>({
-  count,
-  rowHeight,
-  threshold = 240,
-  overscan = 8,
-}: VirtualWindowOptions) {
-  const containerRef = useRef<T>(null);
-  const enabled = count > threshold;
-  const [range, setRange] = useState({ start: 0, end: Math.min(count, threshold) });
+  const containerRef = useRef<HTMLElement>(null);
+  const [range, setRange] = useState({ start: 0, end: THRESHOLD });
+  const offsets = useMemo(() => {
+    if (rows.length <= THRESHOLD) return null;
+    const result = new Float64Array(rows.length + 1);
+    for (let i = 0; i < rows.length; i++) {
+      result[i + 1] = result[i] + (rows[i].type === "day" ? dayHeight : entryHeight);
+    }
+    return result;
+  }, [rows, dayHeight, entryHeight]);
 
   const recalculate = useCallback(() => {
     const element = containerRef.current;
-    if (!element) return;
-
-    const next = rangeFor(rowHeight, count, element.scrollTop, element.clientHeight, overscan);
+    if (!element || !offsets) return;
+    const next = rangeFor(offsets, element.scrollTop, element.clientHeight);
     setRange((previous) =>
       previous.start === next.start && previous.end === next.end ? previous : next,
     );
-  }, [count, overscan, rowHeight]);
+  }, [offsets]);
 
-  useEffect(() => {
-    if (!enabled) return;
+  useLayoutEffect(() => {
+    if (!offsets) return;
     recalculate();
     window.addEventListener("resize", recalculate);
     return () => window.removeEventListener("resize", recalculate);
-  }, [enabled, recalculate]);
+  }, [offsets, recalculate]);
 
+  const start = offsets ? Math.min(range.start, rows.length) : 0;
+  const end = offsets ? Math.min(range.end, rows.length) : rows.length;
   return {
     containerRef,
-    enabled,
-    start: enabled ? range.start : 0,
-    end: enabled ? range.end : count,
-    before: enabled ? offsetOf(rowHeight, range.start) : 0,
-    after: enabled ? Math.max(0, offsetOf(rowHeight, count) - offsetOf(rowHeight, range.end)) : 0,
-    onScroll: enabled ? recalculate : undefined,
+    enabled: !!offsets,
+    start,
+    end,
+    before: offsets ? offsets[start] : 0,
+    after: offsets ? offsets[rows.length] - offsets[end] : 0,
+    onScroll: offsets ? recalculate : undefined,
   };
 }

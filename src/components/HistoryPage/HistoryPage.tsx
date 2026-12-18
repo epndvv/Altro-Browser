@@ -1,7 +1,7 @@
-import { useCallback, useMemo, useRef, useState } from "preact/hooks";
+import { useMemo, useRef, useState } from "preact/hooks";
 import type { HistoryEntry } from "../../ipc/bridge";
 import { clearHistory, favicons, history, navigate, openInNewTab, removeHistoryEntry } from "../../store/app";
-import { faviconKeyOf, hostOf } from "../../utils/downloads";
+import { hostOf } from "../../utils/downloads";
 import { dayLabel } from "../../utils/dates";
 import { useVirtualWindow } from "../../utils/virtualList";
 import { Icon } from "../ui/Icon";
@@ -9,7 +9,6 @@ import { Favicon } from "../ui/Favicon";
 
 const HISTORY_DAY_HEIGHT = 44;
 const HISTORY_ROW_HEIGHT = 56;
-const VIRTUALIZE_AFTER = 240;
 
 type HistoryRow =
   | { type: "day"; key: string; label: string }
@@ -57,11 +56,7 @@ export function HistoryPage() {
     return next;
   }, [items]);
 
-  const virtual = useVirtualWindow<HTMLElement>({
-    count: rows.length,
-    rowHeight: useCallback((index: number) => rows[index]?.type === "day" ? HISTORY_DAY_HEIGHT : HISTORY_ROW_HEIGHT, [rows]),
-    threshold: VIRTUALIZE_AFTER,
-  });
+  const virtual = useVirtualWindow(rows, HISTORY_DAY_HEIGHT, HISTORY_ROW_HEIGHT);
   const visibleRows = rows.slice(virtual.start, virtual.end);
   const changeQuery = (value: string) => {
     virtual.containerRef.current?.scrollTo(0, 0);
@@ -139,8 +134,8 @@ export function HistoryPage() {
               }
 
               const item = row.item;
-              const favicon = favicons.value[faviconKeyOf(item.url)];
               const host = hostOf(item.url);
+              const favicon = favicons.value[host.toLowerCase()];
               const title = item.title || host;
 
               return (

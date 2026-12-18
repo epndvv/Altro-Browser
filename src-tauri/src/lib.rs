@@ -144,6 +144,7 @@ pub fn run() {
             commands::download_delete,
             commands::download_open,
             commands::download_show,
+            commands::open_protection_history,
         ])
         .run(context)
         .expect("failed to run Altro Browser");

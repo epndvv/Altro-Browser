@@ -1,15 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { activeTab, activeTabId, navigate, suggestOpen, creatingBlank } from "../../store/app";
+import { activeUrl, activeTabId, navigate, suggestOpen, creatingBlank } from "../../store/app";
 import { SuggestionList } from "../SearchSuggest/SuggestionList";
 import { useSearchSuggest } from "../SearchSuggest/useSearchSuggest";
 import { Icon } from "../ui/Icon";
 
-function displayUrl(url: string | undefined): string {
-  return !url || url === "altro://newtab" ? "" : url;
-}
-
 export function Omnibox() {
-  const url = displayUrl(activeTab.value?.url);
+  const url = activeUrl.value === "altro://newtab" ? "" : activeUrl.value;
   const [value, setValue] = useState(url);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -51,7 +47,7 @@ export function Omnibox() {
       untouched = undefined;
       preparing.current = true;
       setValue(draft);
-      search.reset(true);
+      search.reset();
       field.value = draft;
       field.focus({ preventScroll: true });
       field.setSelectionRange(draft.length, draft.length);
@@ -70,11 +66,11 @@ export function Omnibox() {
     if (preparing.current) {
       if (creatingBlank.value) return;
       preparing.current = false;
-      if (activeTab.value?.url === "altro://newtab") return;
+      if (activeUrl.value === "altro://newtab") return;
     }
     setValue(url);
-    search.reset(true);
-    if (activeTab.value?.url === "altro://newtab") inputRef.current?.focus({ preventScroll: true });
+    search.reset();
+    if (activeUrl.value === "altro://newtab") inputRef.current?.focus({ preventScroll: true });
   }, [activeTabId.value, url, creatingBlank.value]);
 
   // Подсказки выходят за 84px хрома: поднимаем хром над WebView страницы.

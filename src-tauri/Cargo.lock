@@ -83,7 +83,7 @@ dependencies = [
 
 [[package]]
 name = "altro"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
  "adblock",
  "base64 0.23.1",

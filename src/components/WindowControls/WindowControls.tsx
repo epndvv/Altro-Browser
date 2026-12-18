@@ -22,12 +22,15 @@ export function WindowControls() {
 
     void (async () => {
       try {
-        setMaximized(await win.isMaximized());
+        const initial = await win.isMaximized();
+        if (disposed) return;
+        setMaximized(initial);
         unlisten = await win.onResized(() => {
           void win.isMaximized().then((value) => {
             if (!disposed) setMaximized(value);
           });
         });
+        if (disposed) unlisten();
       } catch {
         // Обычный браузер без Tauri: кнопки просто остаются неактивными.
       }

@@ -227,8 +227,10 @@ const snapshot = async () => demoSnapshot();
 export const demoIpc: BrowserIpc = {
   async pageZoom() {},
   snapshot,
-  async tabNew(privateTab = false) {
-    demoTab(privateTab);
+  async tabNew(privateTab = false, _known, target) {
+    const tab = demoTab(privateTab);
+    if (target) demoNavigate(tab.id, target.input);
+    if (target?.pinned) return demoPin(tab.id, true);
     return demoSnapshot();
   },
   async suggest(query) {
@@ -353,4 +355,5 @@ export const demoIpc: BrowserIpc = {
   downloadDelete: snapshot,
   async downloadOpen() {},
   async downloadShow() {},
+  async openProtectionHistory() { throw new Error("Требуется Windows"); },
 };

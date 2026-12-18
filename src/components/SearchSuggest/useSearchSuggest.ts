@@ -8,8 +8,9 @@ interface Options {
   onValueChange: (value: string) => void;
   onSubmit: (url: string) => void;
   inputRef: { current: HTMLInputElement | null };
-  enabled?: boolean;
 }
+
+const EMPTY: Suggestion[] = [];
 
 /**
  * Общее поведение адресной строки и поиска на новой вкладке:
@@ -20,48 +21,48 @@ export function useSearchSuggest({
   onValueChange,
   onSubmit,
   inputRef,
-  enabled = true,
 }: Options) {
-  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
+  const [result, setResult] = useState<{ query: string; list: Suggestion[] }>();
+  const [focused, setFocused] = useState(false);
   const [selected, setSelected] = useState(-1);
   const [suffix, setSuffix] = useState("");
   const [open, setOpen] = useState(false);
   const request = useRef(0);
-  const focused = useRef(false);
-  const queryRef = useRef("");
+  const query = value.trim();
+  const suggestions = result?.query === query ? result.list : EMPTY;
 
   useEffect(() => {
-    const query = value.trim();
-    if (!enabled || !query) {
-      request.current += 1;
-      queryRef.current = "";
-      setSuggestions([]);
-      setSelected(-1);
-      if (!query) setOpen(false);
+    // Смена адреса фонового поля не должна запускать поиск по истории.
+    if (!query) setOpen(false);
+    if (!focused || !query) {
+      if (result?.query !== query) setResult(undefined);
       return;
     }
-
+    if (suggestions.length) return;
     const id = ++request.current;
     const timer = window.setTimeout(() => {
+      if (id !== request.current) return;
       void ipc
         .suggest(query)
         .then((list) => {
           if (id !== request.current) return;
-          queryRef.current = query.toLowerCase();
-          setSuggestions(list);
+          setResult({ query, list });
           setSelected(-1);
-          setOpen(focused.current && list.length > 0);
+          setOpen(list.length > 0);
         })
         .catch((error) => {
           if (id !== request.current) return;
           console.error("Не удалось получить подсказки", error);
-          setSuggestions([]);
+          setResult(undefined);
           setOpen(false);
         });
     }, 70);
 
-    return () => window.clearTimeout(timer);
-  }, [value, enabled]);
+    return () => {
+      ++request.current;
+      window.clearTimeout(timer);
+    };
+  }, [focused, value, suggestions.length]);
 
   // Первая подсказка дописывается только когда пользователь сам ничего не выбрал.
   useEffect(() => {
@@ -78,10 +79,11 @@ export function useSearchSuggest({
     input.setSelectionRange(value.length, value.length + suffix.length);
   }, [inputRef, suffix, value]);
 
-  const reset = (close: boolean) => {
+  const reset = () => {
+    ++request.current;
     setSuffix("");
     setSelected(-1);
-    if (close) setOpen(false);
+    setOpen(false);
   };
 
   /** Открывает выбранную подсказку или введённый текст. */
@@ -93,7 +95,7 @@ export function useSearchSuggest({
           ? suggestions[0].url
           : value.trim();
     if (!target) return;
-    reset(true);
+    reset();
     onSubmit(target);
   };
 
@@ -101,7 +103,7 @@ export function useSearchSuggest({
     // Ответ на старый запрос не должен перебить только что введённый текст.
     request.current += 1;
     onValueChange(next);
-    setSuggestions([]);
+    setResult(undefined);
     setSuffix("");
     setSelected(-1);
     setOpen(!!next.trim());
@@ -130,7 +132,7 @@ export function useSearchSuggest({
     if (event.key === "Escape") {
       if (!open && !suffix) return;
       event.preventDefault();
-      reset(true);
+      reset();
       return;
     }
 
@@ -155,20 +157,18 @@ export function useSearchSuggest({
   const pick = (index: number) => {
     const item = suggestions[index];
     if (!item) return;
-    reset(true);
+    reset();
     onSubmit(item.url);
   };
 
   const focus = () => {
-    focused.current = true;
-    if (value.trim() && queryRef.current === value.trim().toLowerCase() && suggestions.length) {
-      setOpen(true);
-    }
+    setFocused(true);
+    if (suggestions.length) setOpen(true);
   };
 
   const blur = () => {
-    focused.current = false;
-    reset(true);
+    setFocused(false);
+    reset();
   };
 
   return {

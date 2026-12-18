@@ -120,7 +120,8 @@ export function NewTab() {
   };
 
   const menuActions: { label: string; icon: IconName; run: () => void }[] = (() => {
-    const item = saved.find((entry) => entry.id === menu?.id);
+    if (!menu) return [];
+    const item = saved.find((entry) => entry.id === menu.id);
     if (!item) return [];
     return [
       { label: "Открыть", icon: "enter", run: () => void navigate(item.url) },
