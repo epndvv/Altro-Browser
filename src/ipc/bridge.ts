@@ -71,6 +71,7 @@ export interface DownloadEntry {
   speed: number | null;
   /** WebView2 разрешает продолжить прерванную загрузку. */
   canResume: boolean;
+  failureReason?: string;
   /** Файл уже удалён с устройства после завершения. */
   deleted: boolean;
   startedAt: number;
@@ -88,6 +89,7 @@ export interface BrowserSnapshot {
   bookmarks: Bookmark[];
   downloads: DownloadEntry[];
   /** Общий кэш иконок по домену (без `www.`). */
+  faviconRevision?: number;
   favicons: Record<string, string>;
 }
 
@@ -137,8 +139,8 @@ const desktop = {
     return invoke<BrowserSnapshot>("tab_close_right", { id });
   },
 
-  tabSelect(id: string): Promise<BrowserSnapshot> {
-    return invoke<BrowserSnapshot>("tab_select", { id });
+  tabSelect(id: string, faviconRevision?: number): Promise<BrowserSnapshot> {
+    return invoke<BrowserSnapshot>("tab_select", { id, faviconRevision });
   },
 
   tabMove(id: string, toIndex: number): Promise<BrowserSnapshot> {

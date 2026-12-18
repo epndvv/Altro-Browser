@@ -537,6 +537,29 @@ pub fn track_navigation(
 ) {
 }
 
+#[cfg(windows)]
+fn download_failure(reason: webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON) -> Option<&'static str> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::*;
+    match reason {
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_MALICIOUS => Some("antivirus"),
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NO_SPACE => Some("diskFull"),
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_ACCESS_DENIED => Some("accessDenied"),
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_SECURITY_CHECK_FAILED => Some("securityCheck"),
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_DISCONNECTED => Some("offline"),
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_TIMEOUT => Some("timeout"),
+        _ => None,
+    }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn antivirus_requires_a_positive_detection() {
+    use webview2_com::Microsoft::Web::WebView2::Win32::*;
+    assert_eq!(download_failure(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_MALICIOUS), Some("antivirus"));
+    assert_eq!(download_failure(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_SECURITY_CHECK_FAILED), Some("securityCheck"));
+    assert_eq!(download_failure(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON::default()), None);
+}
+
 /// Подписываемся на WebView2 `DownloadStarting` и читаем точный прогресс
 /// (`BytesReceived` / `TotalBytesToReceive`). Tauri пробрасывает только
 /// события «началась»/«завершилась», поэтому этот слой нужен для процента.
@@ -622,10 +645,13 @@ pub fn track_download_progress(
                             // для сетевой ошибки запись станет failed.
                             let mut can_resume = Default::default();
                             let _ = active.CanResume(&mut can_resume);
-                            let resumable = can_resume.as_bool();
+                            let mut code = Default::default();
+                            let reason = active.InterruptReason(&mut code).ok().and_then(|_| download_failure(code));
+                            let resumable = can_resume.as_bool() && reason != Some("antivirus");
                             let _ = finish_state.finish_download_interrupted(
                                 &final_path,
                                 resumable,
+                                reason,
                             );
                             // Прерванную, но возобновляемую операцию оставляем:
                             // кнопка «Продолжить» вызывает Resume на этом handle.

@@ -197,6 +197,7 @@ pub(super) fn downloads(p: &Profile) -> Option<Vec<DownloadEntry>> {
             progress: None,
             speed: None,
             can_resume: false,
+            failure_reason: None,
             deleted: false,
             started_at,
             finished_at,

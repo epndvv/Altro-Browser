@@ -16,6 +16,7 @@ pub struct BrowserSnapshot {
     pub downloads: Vec<DownloadEntry>,
     /// Общий кэш иконок по домену (без `www.`): `site.com` → data: URL.
     /// По нему рисуются иконки в истории; вкладки и закладки берут его как fallback.
+    pub favicon_revision: u64,
     pub favicons: HashMap<String, String>,
 }
 
@@ -138,6 +139,8 @@ pub struct DownloadEntry {
     /// WebView2 разрешает продолжить прерванную загрузку.
     #[serde(default)]
     pub can_resume: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_reason: Option<String>,
     /// Файл уже удалён с устройства (в корзину) после завершения.
     #[serde(default)]
     pub deleted: bool,

@@ -169,7 +169,9 @@ export function applySnapshot(next: BrowserUpdate) {
     history: reuseItems(previous.history, next.history),
     bookmarks: reuseItems(previous.bookmarks, next.bookmarks),
     downloads: currentDownloads,
-    favicons: sameRecord(previous.favicons, next.favicons) ? previous.favicons : next.favicons,
+    favicons: next.faviconRevision !== undefined && next.faviconRevision === previous.faviconRevision
+      ? previous.favicons
+      : next.favicons,
   };
 }
 
@@ -236,7 +238,7 @@ export async function reopenClosedTab(): Promise<void> {
 }
 
 export function selectTab(id: string): Promise<void> {
-  return enqueueTab(async () => applySnapshot(await ipc.tabSelect(id)));
+  return enqueueTab(async () => applySnapshot(await ipc.tabSelect(id, browser.peek().faviconRevision)));
 }
 
 export function switchTab(action: string): Promise<void> {
@@ -249,7 +251,7 @@ export function switchTab(action: string): Promise<void> {
     if (action === "previous-tab") index = (current + list.length - 1) % list.length;
     if (action === "tab-9") index = list.length - 1;
     const target = list[index];
-    if (target && index !== current) applySnapshot(await ipc.tabSelect(target.id));
+    if (target && index !== current) applySnapshot(await ipc.tabSelect(target.id, browser.peek().faviconRevision));
   });
 }
 

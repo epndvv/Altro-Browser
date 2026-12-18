@@ -38,9 +38,12 @@ pub fn run() {
         .manage(AppState::new())
         .setup(|app| {
             let state = app.state::<AppState>();
-            state.load(app.handle())?;
+            // Decode bundled filters alongside profile and chrome initialization.
             #[cfg(windows)]
-            app.manage(shield::Shield::new(app.path().app_data_dir()?));
+            let shield = {
+                let dir = app.path().app_data_dir()?;
+                std::thread::spawn(move || shield::Shield::new(dir))
+            };
             if let Err(error) = diagnostics::init(app.path().app_log_dir()?) {
                 eprintln!("altro: diagnostics unavailable: {:?}", error.kind());
             }
@@ -59,6 +62,7 @@ pub fn run() {
                 .background_color(Color(15, 15, 15, 255))
                 .build()?;
 
+            state.load(app.handle())?;
             let size: LogicalSize<f64> = window.inner_size()?.to_logical(window.scale_factor()?);
             // Хром занимает всё окно: в нижней его части рисуются внутренние страницы.
             // WebView сайтов добавляются позже и ложатся поверх области ниже CHROME_H.
@@ -71,6 +75,9 @@ pub fn run() {
                 LogicalSize::new(size.width, size.height),
             )?;
 
+            // No site WebView may be created until blocking is ready.
+            #[cfg(windows)]
+            app.manage(shield.join().expect("Shield initialization failed"));
             webview_tweaks::disable_browser_accelerators(&chrome);
             webview_tweaks::track_accelerators(&chrome, app.handle().clone(), state.inner().clone());
             webview_tweaks::configure_context_menus(&chrome, None);

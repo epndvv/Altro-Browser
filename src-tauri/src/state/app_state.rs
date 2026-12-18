@@ -342,6 +342,7 @@ struct Data {
     bookmarks: Vec<Bookmark>,
     downloads: Vec<DownloadEntry>,
     /// Домен → data: URL иконки. Общий для вкладок, закладок и истории.
+    favicon_revision: u64,
     favicons: HashMap<String, String>,
     next_record_id: u64,
     next_download_id: u64,
@@ -540,6 +541,7 @@ impl Default for AppState {
                 history: Vec::new(),
                 bookmarks: Vec::new(),
                 downloads: Vec::new(),
+                favicon_revision: 0,
                 favicons: HashMap::new(),
                 next_record_id: 0,
                 next_download_id: 0,
@@ -731,6 +733,7 @@ impl AppState {
         data.history = persisted.history;
         data.suggestions = None;
         data.bookmarks = persisted.bookmarks;
+        data.favicon_revision += 1;
         data.favicons = persisted.favicons;
         // Незавершённые загрузки после перезапуска уже неактуальны.
         data.downloads = persisted
@@ -812,6 +815,10 @@ impl AppState {
     }
 
     pub fn snapshot(&self) -> AppResult<BrowserSnapshot> {
+        self.snapshot_for_tab(None)
+    }
+
+    pub fn snapshot_for_tab(&self, known_revision: Option<u64>) -> AppResult<BrowserSnapshot> {
         let data = lock(&self.0.data)?;
         let show_all = data.tabs.iter().any(|t| Some(&t.meta.id) == data.active_id.as_ref()
             && t.meta.url == "altro://history");
@@ -826,7 +833,12 @@ impl AppState {
             history: data.history[start..].to_vec(),
             bookmarks: data.bookmarks.clone(),
             downloads: data.downloads.clone(),
-            favicons: data.favicons.clone(),
+            favicon_revision: data.favicon_revision,
+            favicons: if known_revision == Some(data.favicon_revision) {
+                HashMap::new()
+            } else {
+                data.favicons.clone()
+            },
         })
     }
 
@@ -1526,6 +1538,7 @@ impl AppState {
                 && (item.state == "paused" || (item.state == "failed" && item.can_resume))
             {
                 item.state = "active".into();
+                item.failure_reason = None;
                 item.can_resume = false;
                 item.speed = None;
                 item.finished_at = None;
@@ -2115,6 +2128,7 @@ impl AppState {
                 progress: None,
                 speed: None,
                 can_resume: false,
+                failure_reason: None,
                 deleted: false,
                 started_at: unix_seconds(),
                 finished_at: None,
@@ -2315,8 +2329,9 @@ impl AppState {
         &self,
         path: &str,
         can_resume: bool,
+        reason: Option<&str>,
     ) -> AppResult<()> {
-        if self.apply_download_interrupted_by_path(path, can_resume)? {
+        if self.apply_download_interrupted_by_path(path, can_resume, reason)? {
             self.schedule_update(Update::Downloads);
             self.save_store()?;
         }
@@ -2354,12 +2369,12 @@ impl AppState {
         Ok(true)
     }
 
-    fn apply_download_interrupted_by_path(&self, path: &str, can_resume: bool) -> AppResult<bool> {
+    fn apply_download_interrupted_by_path(&self, path: &str, can_resume: bool, reason: Option<&str>) -> AppResult<bool> {
         if path.is_empty() {
             return Ok(false);
         }
         let mut data = lock(&self.0.data)?;
-        let Some(index) = data.downloads.iter().position(|item| {
+        let Some(index) = data.downloads.iter().rposition(|item| {
             matches!(item.state.as_str(), "active" | "paused" | "cancelled")
                 && item.path.as_deref() == Some(path)
         }) else {
@@ -2373,6 +2388,7 @@ impl AppState {
             "active" => {
                 item.state = "failed".into();
                 item.finished_at = Some(unix_seconds());
+                item.failure_reason = reason.map(str::to_owned);
                 item.can_resume = can_resume;
             }
             // Пауза: сохраняем состояние, но запоминаем возможность продолжить.
@@ -2503,6 +2519,7 @@ impl AppState {
                                 data.favicons.remove(&oldest);
                             }
                         }
+                        data.favicon_revision += 1;
                         data.favicons.insert(domain, data_url.to_string());
                         cache_changed = true;
                     }
@@ -2912,6 +2929,7 @@ mod tests {
             progress: None,
             speed: None,
             can_resume: false,
+            failure_reason: None,
             deleted: false,
             started_at: 0,
             finished_at: None,
@@ -3584,6 +3602,61 @@ mod tests {
     }
 
     #[test]
+    fn tab_snapshot_reuses_only_current_icon_cache() {
+        let state = AppState::new();
+        let tab = state.create_tab().unwrap();
+        let before = state.snapshot().unwrap();
+        state.apply_navigation(&tab.id, "https://example.com/", false, false).unwrap();
+        state.set_favicon(&tab.id, "data:image/png;base64,QUJD").unwrap();
+        let changed = state.snapshot_for_tab(Some(before.favicon_revision)).unwrap();
+        assert!(changed.favicons.contains_key("example.com"));
+        let cached = state.snapshot_for_tab(Some(changed.favicon_revision)).unwrap();
+        assert!(cached.favicons.is_empty());
+        assert_eq!(cached.favicon_revision, changed.favicon_revision);
+        assert_eq!(state.snapshot().unwrap().favicons, changed.favicons);
+    }
+
+    #[test]
+    fn download_failure_reason_survives_serialization() {
+        let state = AppState::new();
+        {
+            let mut data = lock(&state.0.data).unwrap();
+            data.downloads.push(test_download("old", "test.zip", "cancelled"));
+            data.downloads.push(test_download("new", "test.zip", "active"));
+        }
+        state.apply_download_interrupted_by_path("test.zip", false, Some("antivirus")).unwrap();
+        let items = state.snapshot().unwrap().downloads;
+        assert_eq!(items[0].state, "cancelled");
+        assert_eq!(items[1].state, "failed");
+        let json = serde_json::to_value(&items[1]).unwrap();
+        assert_eq!(json["failureReason"], "antivirus");
+        let saved: DownloadEntry = serde_json::from_value(json).unwrap();
+        assert_eq!(saved.failure_reason.as_deref(), Some("antivirus"));
+    }
+
+    #[test]
+    #[ignore = "manual IPC payload benchmark"]
+    fn measure_tab_snapshot() {
+        let state = AppState::new();
+        let tabs = [state.create_tab().unwrap(), state.create_tab().unwrap()];
+        {
+            let mut data = lock(&state.0.data).unwrap();
+            for i in 0..128 {
+                data.favicons.insert(format!("{i}.example"), "a".repeat(4096));
+            }
+        }
+        for revision in [None, Some(state.snapshot().unwrap().favicon_revision)] {
+            let start = Instant::now();
+            let mut bytes = 0;
+            for i in 0..50 {
+                state.select_tab(&tabs[i % 2].id).unwrap();
+                bytes += serde_json::to_vec(&state.snapshot_for_tab(revision).unwrap()).unwrap().len();
+            }
+            println!("revision={revision:?} bytes={} mean={:?}", bytes / 50, start.elapsed() / 50);
+        }
+    }
+
+    #[test]
     fn selects_existing_tab() {
         let state = AppState::new();
         let a = state.create_tab().unwrap();
@@ -3864,6 +3937,7 @@ mod tests {
                     progress: None,
                     speed: None,
                     can_resume: false,
+                    failure_reason: None,
                     deleted: false,
                     started_at: 0,
                     finished_at: None,
@@ -3912,6 +3986,7 @@ mod tests {
                     progress: None,
                     speed: None,
                     can_resume: false,
+                    failure_reason: None,
                     deleted: false,
                     started_at: 0,
                     finished_at: None,
@@ -4122,6 +4197,7 @@ mod tests {
                 progress: None,
                 speed: None,
                 can_resume: false,
+                failure_reason: None,
                 deleted: false,
                 started_at: 0,
                 finished_at: None,

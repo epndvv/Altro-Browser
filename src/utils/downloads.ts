@@ -45,6 +45,14 @@ export function statusOf(item: DownloadEntry): string {
   }
   if (item.state === "cancelled") return "Отменено";
   if (item.state === "failed") {
+    switch (item.failureReason) {
+      case "antivirus": return "Загрузка заблокирована антивирусом";
+      case "diskFull": return "Недостаточно места на диске";
+      case "accessDenied": return "Нет доступа к файлу";
+      case "securityCheck": return "Не удалось проверить безопасность файла";
+      case "offline": return "Соединение с сетью потеряно";
+      case "timeout": return "Сервер не ответил вовремя";
+    }
     return item.canResume ? "Прервано · можно продолжить" : "Не удалось загрузить";
   }
   if (item.deleted) return "Файл удалён с устройства";

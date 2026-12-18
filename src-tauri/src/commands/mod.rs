@@ -310,12 +310,13 @@ pub async fn tab_close_right(
 
 #[tauri::command]
 pub async fn tab_select(
+    favicon_revision: Option<u64>,
     state: State<'_, AppState>,
     app: AppHandle,
     id: String,
 ) -> AppResult<BrowserSnapshot> {
     state.select_tab_loaded(app, &id)?;
-    state.snapshot()
+    state.snapshot_for_tab(favicon_revision)
 }
 
 /// Меняет только порядок вкладок. WebView не пересоздаётся и не перезагружается.
