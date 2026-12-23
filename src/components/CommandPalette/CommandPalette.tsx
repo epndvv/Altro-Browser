@@ -130,7 +130,11 @@ export function CommandPalette() {
     const matches = (item: { title: string; url: string }) =>
       item.title.toLowerCase().includes(needle) || item.url.toLowerCase().includes(needle);
 
-    for (const item of bookmarks.value.filter(matches).slice(0, 5)) {
+    const saved = bookmarks.value;
+    for (let i = 0, found = 0; i < saved.length && found < 5; i++) {
+      const item = saved[i];
+      if (!matches(item)) continue;
+      found++;
       commands.push({
         id: `bookmark-${item.id}`,
         label: item.title || item.url,
@@ -139,7 +143,11 @@ export function CommandPalette() {
         run: () => void navigate(item.url),
       });
     }
-    for (const item of history.value.filter(matches).slice(-5).reverse()) {
+    const visits = history.value;
+    for (let i = visits.length - 1, found = 0; i >= 0 && found < 5; i--) {
+      const item = visits[i];
+      if (!matches(item)) continue;
+      found++;
       commands.push({
         id: `history-${item.id}`,
         label: item.title || item.url,

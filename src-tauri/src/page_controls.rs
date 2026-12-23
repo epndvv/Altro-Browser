@@ -185,6 +185,21 @@ pub unsafe fn install(platform: &PlatformWebview, core: &ICoreWebView2, state: &
         Ok(())
     })), &mut token)?;
 
+    if !private {
+        let app = app.clone();
+        let tab = id.to_owned();
+        core.add_WebMessageReceived(&WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let mut raw = PWSTR::null();
+            if args.TryGetWebMessageAsString(&mut raw).is_err() { return Ok(()); }
+            if let Some(payload) = take_pwstr(raw).strip_prefix("altro:password:") {
+                let mut uri = PWSTR::null();
+                args.Source(&mut uri)?;
+                crate::passwords::receive(&app, &tab, &take_pwstr(uri), payload);
+            }
+            Ok(())
+        })), &mut token)?;
+    }
     track_diagnostics(core, id, private)
 }
 

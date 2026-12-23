@@ -1,5 +1,6 @@
 import { computed } from "@preact/signals";
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { memo } from "preact/compat";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import appIcon from "../../../app-icon-128.png";
 import type { TabMeta } from "../../ipc/bridge";
 import {
@@ -67,7 +68,7 @@ interface DragState {
 }
 
 export function TabStrip() {
-  const openMenu = (event: MouseEvent, tab: TabMeta) => {
+  const openMenu = useCallback((event: MouseEvent, tab: TabMeta) => {
     event.preventDefault();
     event.stopPropagation();
     const rect = document.querySelector(".app")?.getBoundingClientRect();
@@ -79,7 +80,7 @@ export function TabStrip() {
       x: event.clientX - (rect?.left ?? 0),
       y: event.clientY - (rect?.top ?? 0),
     };
-  };
+  }, []);
 
   const stripRef = useRef<HTMLDivElement>(null);
   const tabRefs = useRef(new Map<string, HTMLDivElement>());
@@ -107,7 +108,7 @@ export function TabStrip() {
     document.body.classList.remove("tab-dragging");
   };
 
-  const beginDragCandidate = (event: PointerEvent, tab: TabMeta) => {
+  const beginDragCandidate = useCallback((event: PointerEvent, tab: TabMeta) => {
     if (event.button !== 0 || settlingRef.current || dragRef.current) return;
     if ((event.target as HTMLElement | null)?.closest(".tab-close")) return;
 
@@ -123,7 +124,7 @@ export function TabStrip() {
       startX: event.clientX,
       startY: event.clientY,
     };
-  };
+  }, []);
 
   /** Доводит вкладку до новой позиции и только потом меняет порядок в состоянии. */
   const settleDrag = (drag: DragState, canceled: boolean) => {
@@ -283,7 +284,7 @@ export function TabStrip() {
   }, []);
 
   /** Сначала fade-out вкладки, потом реальное закрытие. */
-  const requestClose = (id: string) => {
+  const requestClose = useCallback((id: string) => {
     if (prefersReducedMotion()) {
       void closeTab(id);
       return;
@@ -299,7 +300,7 @@ export function TabStrip() {
       void closeTab(id);
     }, CLOSE_MS);
     closeTimers.current.set(id, timer);
-  };
+  }, []);
 
   useEffect(() => {
     const timers = closeTimers.current;
@@ -368,13 +369,19 @@ export function TabStrip() {
   // При выборе вкладки фон меняется сразу, без фейда.
   useLayoutEffect(() => {
     if (previousActive.current === activeTabId.value) return;
-    previousActive.current = activeTabId.value;
-    const elements = [...tabRefs.current.values()];
-    elements.forEach((element) => element.classList.add("no-color-transition"));
-    const frame = requestAnimationFrame(() => {
-      elements.forEach((element) => element.classList.remove("no-color-transition"));
-    });
-    return () => cancelAnimationFrame(frame);
+    const previous = previousActive.current;
+    const current = activeTabId.value;
+    previousActive.current = current;
+    const before = previous ? tabRefs.current.get(previous) : undefined;
+    const after = current ? tabRefs.current.get(current) : undefined;
+    before?.classList.add("no-color-transition");
+    after?.classList.add("no-color-transition");
+    const clear = () => {
+      before?.classList.remove("no-color-transition");
+      after?.classList.remove("no-color-transition");
+    };
+    const frame = requestAnimationFrame(clear);
+    return () => { cancelAnimationFrame(frame); clear(); };
   }, [activeTabId.value]);
 
   const scrollActiveIntoView = () => {
@@ -435,77 +442,12 @@ export function TabStrip() {
   return (
     <>
       <div class="tabstrip" ref={stripRef} role="tablist" aria-label="Вкладки">
-        {tabs.value.map((tab) => {
-          const isActive = tab.id === activeTabId.value;
-          const isNarrow = narrow.has(tab.id) && !tab.pinned;
-          return (
-            <div
-              key={tab.id}
-              ref={(element) => {
-                if (element) tabRefs.current.set(tab.id, element);
-                else tabRefs.current.delete(tab.id);
-              }}
-              class={`tab${isActive ? " is-active" : ""}${tab.loading ? " is-loading" : ""}${tab.pinned ? " is-pinned" : ""}${isNarrow ? " is-narrow" : ""}${tab.private ? " is-private" : ""}${closing.has(tab.id) ? " is-closing" : ""}`}
-              role="tab"
-              aria-selected={isActive}
-              aria-busy={tab.loading}
-              tabIndex={0}
-              title={`${tab.private ? "Приватная вкладка · " : ""}${tab.title} — ${tab.url}`}
-              onClick={() => {
-                if (performance.now() < dragClickGuard.current) return;
-                void selectTab(tab.id);
-              }}
-              onContextMenu={(event) => openMenu(event, tab)}
-              onPointerDown={(event) => beginDragCandidate(event, tab)}
-              onMouseDown={(event) => {
-                // Средняя кнопка в WebView2 включает автопрокрутку.
-                if (event.button === 1) event.preventDefault();
-              }}
-              onAuxClick={(event) => {
-                if (event.button !== 1) return;
-                event.preventDefault();
-                if (!tab.pinned) requestClose(tab.id);
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  void selectTab(tab.id);
-                }
-              }}
-            >
-              <span class="tab-favicon" aria-hidden="true">
-                {tab.loading ? (
-                  <svg class="tab-spinner" viewBox="0 0 16 16" width="16" height="16" fill="none">
-                    <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="2"
-                      stroke-linecap="round" stroke-dasharray="26 12" />
-                  </svg>
-                ) : tab.url === "altro://history" ? (
-                  <Icon name="history" />
-                ) : tab.url === "altro://downloads" ? (
-                  <Icon name="download" />
-                ) : tab.url.startsWith("altro://") ? (
-                  <Favicon src={appIcon} fallback="A" />
-                ) : (
-                  <Favicon src={tab.favicon} fallback={tabMark(tab)} />
-                )}
-              </span>
-              {!tab.pinned && <span class="tab-title">{tab.title}</span>}
-              {!tab.pinned && (
-                <button
-                  class="tab-close"
-                  type="button"
-                  aria-label={`Закрыть вкладку «${tab.title}»`}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    requestClose(tab.id);
-                  }}
-                >
-                  <Icon name="close" size={12} />
-                </button>
-              )}
-            </div>
-          );
-        })}
+        {tabs.value.map((tab) => (
+          <TabButton key={tab.id} tab={tab} isActive={tab.id === activeTabId.value}
+            isNarrow={narrow.has(tab.id) && !tab.pinned} isClosing={closing.has(tab.id)}
+            tabRefs={tabRefs} dragClickGuard={dragClickGuard} openMenu={openMenu}
+            beginDragCandidate={beginDragCandidate} requestClose={requestClose} />
+        ))}
       </div>
 
       <button
@@ -520,3 +462,86 @@ export function TabStrip() {
     </>
   );
 }
+
+interface TabButtonProps {
+  tab: TabMeta;
+  isActive: boolean;
+  isNarrow: boolean;
+  isClosing: boolean;
+  tabRefs: { current: Map<string, HTMLDivElement> };
+  dragClickGuard: { current: number };
+  openMenu: (event: MouseEvent, tab: TabMeta) => void;
+  beginDragCandidate: (event: PointerEvent, tab: TabMeta) => void;
+  requestClose: (id: string) => void;
+}
+
+const TabButton = memo(function TabButton({
+  tab, isActive, isNarrow, isClosing, tabRefs, dragClickGuard, openMenu, beginDragCandidate, requestClose,
+}: TabButtonProps) {
+  return (
+    <div
+      ref={(element) => {
+        if (element) tabRefs.current.set(tab.id, element);
+        else tabRefs.current.delete(tab.id);
+      }}
+      class={`tab${isActive ? " is-active" : ""}${tab.loading ? " is-loading" : ""}${tab.pinned ? " is-pinned" : ""}${isNarrow ? " is-narrow" : ""}${tab.private ? " is-private" : ""}${isClosing ? " is-closing" : ""}`}
+      role="tab"
+      aria-selected={isActive}
+      aria-busy={tab.loading}
+      tabIndex={0}
+      title={`${tab.private ? "Приватная вкладка · " : ""}${tab.title} — ${tab.url}`}
+      onClick={() => {
+        if (performance.now() < dragClickGuard.current) return;
+        void selectTab(tab.id);
+      }}
+      onContextMenu={(event) => openMenu(event, tab)}
+      onPointerDown={(event) => beginDragCandidate(event, tab)}
+      onMouseDown={(event) => {
+        // Средняя кнопка в WebView2 включает автопрокрутку.
+        if (event.button === 1) event.preventDefault();
+      }}
+      onAuxClick={(event) => {
+        if (event.button !== 1) return;
+        event.preventDefault();
+        if (!tab.pinned) requestClose(tab.id);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          void selectTab(tab.id);
+        }
+      }}
+    >
+      <span class="tab-favicon" aria-hidden="true">
+        {tab.loading ? (
+          <svg class="tab-spinner" viewBox="0 0 16 16" width="16" height="16" fill="none">
+            <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-dasharray="26 12" />
+          </svg>
+        ) : tab.url === "altro://history" ? (
+          <Icon name="history" />
+        ) : tab.url === "altro://downloads" ? (
+          <Icon name="download" />
+        ) : tab.url.startsWith("altro://") ? (
+          <Favicon src={appIcon} fallback="A" />
+        ) : (
+          <Favicon src={tab.favicon} fallback={tabMark(tab)} />
+        )}
+      </span>
+      {!tab.pinned && <span class="tab-title">{tab.title}</span>}
+      {!tab.pinned && (
+        <button
+          class="tab-close"
+          type="button"
+          aria-label={`Закрыть вкладку «${tab.title}»`}
+          onClick={(event) => {
+            event.stopPropagation();
+            requestClose(tab.id);
+          }}
+        >
+          <Icon name="close" size={12} />
+        </button>
+      )}
+    </div>
+  );
+});

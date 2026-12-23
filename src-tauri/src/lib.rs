@@ -1,4 +1,6 @@
 mod commands;
+#[cfg(windows)]
+mod passwords;
 mod migration;
 mod diagnostics;
 #[cfg(windows)]
@@ -98,6 +100,20 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             #[cfg(windows)]
             shield::shield_status,
+            #[cfg(windows)]
+            passwords::password_list,
+            #[cfg(windows)]
+            passwords::password_save,
+            #[cfg(windows)]
+            passwords::password_read,
+            #[cfg(windows)]
+            passwords::password_delete,
+            #[cfg(windows)]
+            passwords::password_offer,
+            #[cfg(windows)]
+            passwords::password_action,
+            #[cfg(windows)]
+            passwords::password_reset_exceptions,
             commands::snapshot,
             commands::suggest,
             commands::tab_new,

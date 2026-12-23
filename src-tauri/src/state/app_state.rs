@@ -16,9 +16,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
     fs,
-    net::IpAddr,
     path::{Path, PathBuf},
-    str::FromStr,
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Condvar, Mutex, MutexGuard,
@@ -162,115 +160,21 @@ fn same_bookmark_page(a: &str, b: &str) -> bool {
     a == b || key(a) == key(b)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct NavigationBlock {
-    rule: &'static str,
-    detail: String,
-}
-
-impl NavigationBlock {
-    fn new(rule: &'static str, detail: impl Into<String>) -> Self {
-        Self {
-            rule,
-            detail: detail.into(),
-        }
-    }
-
-}
-
-/// Контентные WebView не должны попадать во внутренние страницы хрома.
-fn navigation_block_reason(url: &Url) -> Option<NavigationBlock> {
-    if url.as_str() == "about:blank" {
-        return None;
-    }
-
-    let host = url.host_str();
-    if cfg!(dev) && host == Some("localhost") && url.port() == Some(1420) {
-        return Some(NavigationBlock::new(
-            "dev-server",
-            "localhost:1420 зарезервирован для UI Altro",
-        ));
-    }
-
-    if !matches!(url.scheme(), "http" | "https") {
-        return Some(NavigationBlock::new(
-            "scheme",
-            format!("схема '{}' запрещена", url.scheme()),
-        ));
-    }
-
-    let Some(host) = host else {
-        return Some(NavigationBlock::new("host", "URL без host"));
-    };
-
-    if host.eq_ignore_ascii_case("tauri.localhost") {
-        return Some(NavigationBlock::new(
-            "tauri-localhost",
-            "внутренний host Tauri запрещён для контентных вкладок",
-        ));
-    }
-
-    public_host_block_reason(host)
-}
-
+/// Контентные вкладки не должны открывать интерфейс Altro.
 fn is_allowed_navigation(url: &Url) -> bool {
-    navigation_block_reason(url).is_none()
+    if url.as_str() == "about:blank" {
+        return true;
+    }
+    let Some(host) = url.host_str() else { return false };
+    let host = host.trim_end_matches('.');
+    matches!(url.scheme(), "http" | "https")
+        && !host.eq_ignore_ascii_case("tauri.localhost")
+        && !(cfg!(dev) && host == "localhost" && url.port() == Some(1420))
 }
 
 /// `target="_blank"` и `window.open` превращаем в обычную вкладку только для веб-адресов.
 fn is_allowed_new_window(url: &Url) -> bool {
     (url.scheme() == "http" || url.scheme() == "https") && is_allowed_navigation(url)
-}
-
-fn public_host_block_reason(host: &str) -> Option<NavigationBlock> {
-    let host = host
-        .trim_end_matches('.')
-        .trim_start_matches('[')
-        .trim_end_matches(']')
-        .to_ascii_lowercase();
-    if host.is_empty() {
-        return Some(NavigationBlock::new("host", "пустой host"));
-    }
-    if host == "localhost" || host.ends_with(".localhost") {
-        return Some(NavigationBlock::new("localhost", host));
-    }
-    if host.ends_with(".local") {
-        return Some(NavigationBlock::new("local-domain", host));
-    }
-    if host.ends_with(".internal") {
-        return Some(NavigationBlock::new("internal-domain", host));
-    }
-
-    match IpAddr::from_str(&host) {
-        Ok(IpAddr::V4(addr)) => {
-            let [a, b, c, d] = addr.octets();
-            let blocked = a == 0
-                || a == 10
-                || a == 127
-                || (a == 100 && (64..=127).contains(&b))
-                || (a == 169 && b == 254)
-                || (a == 172 && (16..=31).contains(&b))
-                || (a == 192 && b == 168)
-                || (a == 192 && b == 0 && c == 0)
-                || (a == 192 && b == 0 && c == 2)
-                || (a == 198 && (b == 18 || b == 19))
-                || (a == 198 && b == 51 && c == 100)
-                || (a == 203 && b == 0 && c == 113)
-                || a >= 224
-                || (a == 255 && b == 255 && c == 255 && d == 255);
-            blocked.then(|| NavigationBlock::new("private-ipv4", addr.to_string()))
-        }
-        Ok(IpAddr::V6(addr)) => {
-            let segments = addr.segments();
-            let first = segments[0];
-            let blocked = addr.is_unspecified()
-                || addr.is_loopback()
-                || (first & 0xfe00) == 0xfc00
-                || (first & 0xffc0) == 0xfe80;
-            blocked.then(|| NavigationBlock::new("private-ipv6", addr.to_string()))
-        }
-        Err(_) => None,
-    }
 }
 
 /// Добавляет визит. Повторные загрузки одного адреса увеличивают счётчик,
@@ -1218,8 +1122,8 @@ impl AppState {
                 let url = Url::parse(&raw_url)
                     .map_err(|error| AppError::new(format!("invalid URL: {error}")))?;
 
-                if let Some(reason) = navigation_block_reason(&url) {
-                    return self.host_error(id, &url, reason.rule, "Политика Altro запрещает переход по этому адресу.");
+                if !is_allowed_navigation(&url) {
+                    return Ok(());
                 }
                 let existing = lock(&self.0.data)?.tabs.iter().find(|t| t.meta.id == id).and_then(|t| t.webview.clone());
                 let result = if let Some(webview) = existing {
@@ -1964,9 +1868,6 @@ impl AppState {
         let download_state = self.clone();
         let download_tab = id.to_string();
 
-        let policy_id = id.to_string();
-        let policy_state = self.clone();
-
         let title_state = self.clone();
         let title_id = id.to_string();
 
@@ -1991,6 +1892,10 @@ impl AppState {
         };
         #[cfg(windows)]
         let builder = builder.initialization_script_for_all_frames(include_str!("../middle_click.js"));
+        #[cfg(windows)]
+        let builder = if private { builder } else {
+            builder.initialization_script(include_str!("../password_forms.js"))
+        };
         builder.zoom_hotkeys_enabled(true).incognito(private)
             .on_navigation(move |next| {
                 if let Some(file) = &document {
@@ -1998,12 +1903,7 @@ impl AppState {
                     next.set_fragment(None);
                     if next == *file { return true; }
                 }
-                if let Some(reason) = navigation_block_reason(next) {
-                    let _ = policy_state.host_error(&policy_id, next, reason.rule, "Политика Altro запрещает переход по этому адресу.");
-                    policy_state.schedule_emit();
-                    return false;
-                }
-                true
+                is_allowed_navigation(next)
             })
             .focused(false)
             .on_document_title_changed(move |_webview, title| {
@@ -2896,7 +2796,7 @@ fn page_size(size: LogicalSize<f64>, dock_width: u32) -> LogicalSize<f64> {
 mod tests {
     use super::{
         backup_corrupted_store, is_allowed_navigation, is_allowed_new_window, lock,
-        navigation_block_reason, AppState, DownloadEntry, PersistedStore, SAVE_DEBOUNCE,
+        AppState, DownloadEntry, PersistedStore, SAVE_DEBOUNCE,
     };
     use crate::{
         icon_fetch::FetchedIcon,
@@ -3042,15 +2942,6 @@ mod tests {
         assert!(is_allowed_navigation(
             &Url::parse("https://example.com/").unwrap()
         ));
-        assert!(!is_allowed_navigation(
-            &Url::parse("http://127.0.0.1:8080/").unwrap()
-        ));
-        assert!(!is_allowed_navigation(
-            &Url::parse("http://192.168.1.1/").unwrap()
-        ));
-        assert!(!is_allowed_navigation(
-            &Url::parse("http://localhost/").unwrap()
-        ));
         assert!(is_allowed_new_window(
             &Url::parse("https://example.com/oauth").unwrap()
         ));
@@ -3081,35 +2972,27 @@ mod tests {
 
         for value in allowed {
             let url = Url::parse(value).unwrap();
-            assert_eq!(navigation_block_reason(&url), None, "{value}");
             assert!(is_allowed_navigation(&url), "{value}");
         }
     }
 
     #[test]
-    fn navigation_filter_blocks_private_and_internal_targets() {
-        let blocked = [
-            ("http://localhost/", "localhost"),
-            ("http://127.0.0.1:8080/", "private-ipv4"),
-            ("http://192.168.1.1/", "private-ipv4"),
-            ("http://10.1.2.3/", "private-ipv4"),
-            ("http://172.16.0.1/", "private-ipv4"),
-            ("http://169.254.10.20/", "private-ipv4"),
-            ("http://[::1]/", "private-ipv6"),
-            ("http://[fd00::1]/", "private-ipv6"),
-            ("http://printer.local/", "local-domain"),
-            ("https://service.internal/", "internal-domain"),
-            ("tauri://localhost/", "scheme"),
-            ("https://tauri.localhost/", "tauri-localhost"),
-        ];
-
-        for (value, rule) in blocked {
+    fn navigation_allows_local_web_sites() {
+        for value in [
+            "http://localhost/",
+            "http://127.0.0.1:8080/",
+            "http://192.168.1.1/",
+            "http://10.1.2.3/",
+            "http://172.16.0.1/",
+            "http://169.254.10.20/",
+            "http://[::1]/",
+            "http://[fd00::1]/",
+            "http://printer.local/",
+            "https://service.internal/",
+        ] {
             let url = Url::parse(value).unwrap();
-            let reason = navigation_block_reason(&url).unwrap_or_else(|| {
-                panic!("{value} should be blocked by {rule}");
-            });
-            assert_eq!(reason.rule, rule, "{value}");
-            assert!(!is_allowed_navigation(&url), "{value}");
+            assert!(is_allowed_navigation(&url), "{value}");
+            assert!(is_allowed_new_window(&url), "{value}");
         }
     }
 

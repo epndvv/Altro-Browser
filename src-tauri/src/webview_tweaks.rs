@@ -67,13 +67,20 @@ pub fn control_download(_path: &str, _action: DownloadAction) -> bool {
 #[cfg(windows)]
 pub fn disable_browser_accelerators(webview: &tauri::Webview<tauri::Wry>) {
     use tauri::webview::PlatformWebview;
-    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2Settings3, ICoreWebView2Settings4};
     use windows::core::Interface;
 
-    let _ = webview.with_webview(|platform: PlatformWebview| unsafe {
+    let chrome = webview.label() == "chrome";
+    let _ = webview.with_webview(move |platform: PlatformWebview| unsafe {
         let controller = platform.controller();
         if let Ok(core) = controller.CoreWebView2() {
             if let Ok(settings) = core.Settings() {
+                if chrome {
+                    if let Ok(forms) = settings.cast::<ICoreWebView2Settings4>() {
+                        let _ = forms.SetIsPasswordAutosaveEnabled(false);
+                        let _ = forms.SetIsGeneralAutofillEnabled(false);
+                    }
+                }
                 if let Ok(settings3) = settings.cast::<ICoreWebView2Settings3>() {
                     let _ = settings3.SetAreBrowserAcceleratorKeysEnabled(false);
                 }

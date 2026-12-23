@@ -61,6 +61,41 @@ html:not([data-desktop="true"]) .app {
   background: var(--chrome-panel);
 }
 
+.password-tools {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 46%;
+}
+.password-tools :is(select, .secondary-btn) {
+  min-width: 0;
+  max-width: 170px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.password-dismiss { position: fixed; inset: 0; z-index: 20; }
+.password-dialog {
+  position: fixed;
+  top: calc(var(--chrome-h) + 6px);
+  right: 12px;
+  z-index: 21;
+  display: grid;
+  gap: 10px;
+  width: 300px;
+  padding: 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 10px 32px #0003;
+  color: var(--text);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.password-dialog bdi { color: var(--muted); max-height: 60px; overflow: auto; }
+.password-dialog > div { display: flex; justify-content: flex-end; gap: 8px; }
+.password-dialog .text-btn { justify-self: start; }
+
 .navbar {
   display: flex;
   align-items: center;

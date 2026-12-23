@@ -292,16 +292,20 @@ pub async fn tab_close_force(
 
 #[tauri::command]
 pub async fn tab_pin(
+    favicon_revision: Option<u64>,
+    records_revision: Option<u64>,
     state: State<'_, AppState>,
     id: String,
     pinned: bool,
 ) -> AppResult<BrowserSnapshot> {
     state.set_pinned(&id, pinned)?;
-    state.snapshot()
+    state.snapshot_for_tab(favicon_revision, records_revision)
 }
 
 #[tauri::command]
 pub async fn tab_close_others(
+    favicon_revision: Option<u64>,
+    records_revision: Option<u64>,
     state: State<'_, AppState>,
     app: AppHandle,
     id: String,
@@ -309,11 +313,13 @@ pub async fn tab_close_others(
     if state.close_other_tabs(&id)? {
         state.load_pending_webview(app, &id)?;
     }
-    state.snapshot()
+    state.snapshot_for_tab(favicon_revision, records_revision)
 }
 
 #[tauri::command]
 pub async fn tab_close_right(
+    favicon_revision: Option<u64>,
+    records_revision: Option<u64>,
     state: State<'_, AppState>,
     app: AppHandle,
     id: String,
@@ -321,7 +327,7 @@ pub async fn tab_close_right(
     if state.close_tabs_to_right(&id)? {
         state.load_pending_webview(app, &id)?;
     }
-    state.snapshot()
+    state.snapshot_for_tab(favicon_revision, records_revision)
 }
 
 #[tauri::command]
@@ -339,56 +345,71 @@ pub async fn tab_select(
 /// Меняет только порядок вкладок. WebView не пересоздаётся и не перезагружается.
 #[tauri::command]
 pub async fn tab_move(
+    favicon_revision: Option<u64>,
+    records_revision: Option<u64>,
     state: State<'_, AppState>,
     id: String,
     to_index: usize,
 ) -> AppResult<BrowserSnapshot> {
     state.move_tab(&id, to_index)?;
-    state.snapshot()
+    state.snapshot_for_tab(favicon_revision, records_revision)
 }
 
 #[tauri::command]
 pub async fn nav_to(
+    favicon_revision: Option<u64>,
+    records_revision: Option<u64>,
     state: State<'_, AppState>,
     app: AppHandle,
     id: String,
     input: String,
 ) -> AppResult<BrowserSnapshot> {
     state.navigate(app, &id, &input)?;
-    state.snapshot()
+    state.snapshot_for_tab(favicon_revision, records_revision)
 }
 
 #[tauri::command]
 pub async fn nav_back(
+    favicon_revision: Option<u64>,
+    records_revision: Option<u64>,
     state: State<'_, AppState>,
     id: String,
 ) -> AppResult<BrowserSnapshot> {
     state.back(&id)?;
-    state.snapshot()
+    state.snapshot_for_tab(favicon_revision, records_revision)
 }
 
 #[tauri::command]
 pub async fn nav_forward(
+    favicon_revision: Option<u64>,
+    records_revision: Option<u64>,
     state: State<'_, AppState>,
     id: String,
 ) -> AppResult<BrowserSnapshot> {
     state.forward(&id)?;
-    state.snapshot()
+    state.snapshot_for_tab(favicon_revision, records_revision)
 }
 
 #[tauri::command]
 pub async fn nav_reload(
+    favicon_revision: Option<u64>,
+    records_revision: Option<u64>,
     state: State<'_, AppState>,
     id: String,
 ) -> AppResult<BrowserSnapshot> {
     state.reload(&id)?;
-    state.snapshot()
+    state.snapshot_for_tab(favicon_revision, records_revision)
 }
 
 #[tauri::command]
-pub async fn nav_stop(state: State<'_, AppState>, id: String) -> AppResult<BrowserSnapshot> {
+pub async fn nav_stop(
+    favicon_revision: Option<u64>,
+    records_revision: Option<u64>,
+    state: State<'_, AppState>,
+    id: String,
+) -> AppResult<BrowserSnapshot> {
     state.stop_loading(&id)?;
-    state.snapshot()
+    state.snapshot_for_tab(favicon_revision, records_revision)
 }
 
 #[tauri::command]
@@ -404,30 +425,41 @@ pub async fn ui_focus_tab(state: State<'_, AppState>) -> AppResult<()> {
 
 #[tauri::command]
 pub async fn history_clear(
+    favicon_revision: Option<u64>,
+    records_revision: Option<u64>,
     state: State<'_, AppState>,
 ) -> AppResult<BrowserSnapshot> {
     state.clear_history()?;
-    state.snapshot()
+    state.snapshot_for_tab(favicon_revision, records_revision)
 }
 
 #[tauri::command]
-pub async fn history_remove(state: State<'_, AppState>, id: String) -> AppResult<BrowserSnapshot> {
+pub async fn history_remove(
+    favicon_revision: Option<u64>,
+    records_revision: Option<u64>,
+    state: State<'_, AppState>,
+    id: String,
+) -> AppResult<BrowserSnapshot> {
     state.remove_history_entry(&id)?;
-    state.snapshot()
+    state.snapshot_for_tab(favicon_revision, records_revision)
 }
 
 #[tauri::command]
 pub async fn bookmark_toggle(
+    favicon_revision: Option<u64>,
+    records_revision: Option<u64>,
     state: State<'_, AppState>,
     id: String,
 ) -> AppResult<BrowserSnapshot> {
     state.toggle_bookmark(&id)?;
-    state.snapshot()
+    state.snapshot_for_tab(favicon_revision, records_revision)
 }
 
 /// Добавить или изменить закладку. Валидация адреса — только в Rust.
 #[tauri::command]
 pub async fn bookmark_save(
+    favicon_revision: Option<u64>,
+    records_revision: Option<u64>,
     state: State<'_, AppState>,
     id: Option<String>,
     title: String,
@@ -435,7 +467,7 @@ pub async fn bookmark_save(
 ) -> AppResult<BrowserSnapshot> {
     let url = state.save_bookmark(id.as_deref(), &title, &url)?;
     state.maybe_refresh_bookmark_icon(&url);
-    state.snapshot()
+    state.snapshot_for_tab(favicon_revision, records_revision)
 }
 
 #[tauri::command]
@@ -465,15 +497,19 @@ pub async fn clear_extension_names(state: State<'_, AppState>) -> AppResult<Brow
 
 #[tauri::command]
 pub async fn bookmark_remove(
+    favicon_revision: Option<u64>,
+    records_revision: Option<u64>,
     state: State<'_, AppState>,
     id: String,
 ) -> AppResult<BrowserSnapshot> {
     state.remove_bookmark(&id)?;
-    state.snapshot()
+    state.snapshot_for_tab(favicon_revision, records_revision)
 }
 
 #[tauri::command]
 pub async fn downloads_clear(
+    favicon_revision: Option<u64>,
+    records_revision: Option<u64>,
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> AppResult<BrowserSnapshot> {
@@ -483,11 +519,13 @@ pub async fn downloads_clear(
         run_download_action(&app, &path, DownloadAction::Cancel);
     }
     state.clear_downloads()?;
-    state.snapshot()
+    state.snapshot_for_tab(favicon_revision, records_revision)
 }
 
 #[tauri::command]
 pub async fn downloads_remove(
+    favicon_revision: Option<u64>,
+    records_revision: Option<u64>,
     state: State<'_, AppState>,
     app: AppHandle,
     id: String,
@@ -497,11 +535,13 @@ pub async fn downloads_remove(
         run_download_action(&app, &path, DownloadAction::Cancel);
     }
     state.remove_download(&id)?;
-    state.snapshot()
+    state.snapshot_for_tab(favicon_revision, records_revision)
 }
 
 #[tauri::command]
 pub async fn download_pause(
+    favicon_revision: Option<u64>,
+    records_revision: Option<u64>,
     state: State<'_, AppState>,
     app: AppHandle,
     id: String,
@@ -513,11 +553,13 @@ pub async fn download_pause(
         state.set_download_paused(&id, false)?;
         return Err(AppError::new("Не удалось поставить загрузку на паузу"));
     }
-    state.snapshot()
+    state.snapshot_for_tab(favicon_revision, records_revision)
 }
 
 #[tauri::command]
 pub async fn download_resume(
+    favicon_revision: Option<u64>,
+    records_revision: Option<u64>,
     state: State<'_, AppState>,
     app: AppHandle,
     id: String,
@@ -528,11 +570,13 @@ pub async fn download_resume(
         state.mark_download_resume_failed(&id)?;
         return Err(AppError::new("Не удалось продолжить загрузку"));
     }
-    state.snapshot()
+    state.snapshot_for_tab(favicon_revision, records_revision)
 }
 
 #[tauri::command]
 pub async fn download_cancel(
+    favicon_revision: Option<u64>,
+    records_revision: Option<u64>,
     state: State<'_, AppState>,
     app: AppHandle,
     id: String,
@@ -540,19 +584,21 @@ pub async fn download_cancel(
     let path = state.active_download_path(&id)?;
     state.mark_download_cancelled(&id)?;
     run_download_action(&app, &path, DownloadAction::Cancel);
-    state.snapshot()
+    state.snapshot_for_tab(favicon_revision, records_revision)
 }
 
 /// Удаляет файл завершённой загрузки в корзину. Путь берётся из store по id.
 #[tauri::command]
 pub async fn download_delete(
+    favicon_revision: Option<u64>,
+    records_revision: Option<u64>,
     state: State<'_, AppState>,
     id: String,
 ) -> AppResult<BrowserSnapshot> {
     let path = state.completed_download_path(&id)?;
     move_to_recycle_bin(&path)?;
     state.mark_download_deleted(&id)?;
-    state.snapshot()
+    state.snapshot_for_tab(favicon_revision, records_revision)
 }
 
 #[tauri::command]

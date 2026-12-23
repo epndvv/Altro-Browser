@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "preact/compat";
 import { computed } from "@preact/signals";
 import { listen } from "@tauri-apps/api/event";
 import { Welcome, sources, showImport } from "../components/Welcome";
@@ -5,15 +6,12 @@ import { useEffect } from "preact/hooks";
 import { BrowserMenu } from "../components/BrowserMenu/BrowserMenu";
 import { CommandPalette } from "../components/CommandPalette/CommandPalette";
 import { DownloadsBubble } from "../components/DownloadsBubble/DownloadsBubble";
-import { DownloadsPage } from "../components/DownloadsPage/DownloadsPage";
-import { HistoryPage } from "../components/HistoryPage/HistoryPage";
 import { NewTab } from "../components/NewTab/NewTab";
-import { SettingsPage } from "../components/SettingsPage/SettingsPage";
 import { ShieldButton, ShieldMenu } from "../components/Shield/Shield";
 import { NavBar } from "../components/NavBar/NavBar";
 import { Omnibox } from "../components/Omnibox/Omnibox";
+import { PasswordPrompt, passwordDialog } from "../components/PasswordPrompt";
 import { FindBar, openFind, closeFind, findTab, inspectorTab } from "../components/PageTools/FindBar";
-import { Inspector } from "../components/PageTools/Inspector";
 import { TabContextMenu } from "../components/TabContextMenu/TabContextMenu";
 import { TabStrip } from "../components/TabStrip/TabStrip";
 import { UpdateNotice } from "../components/UpdateNotice/UpdateNotice";
@@ -55,6 +53,11 @@ import {
 } from "../store/app";
 import { startUpdateChecks, updateNoticeOpen, whatsNewOpen } from "../updater";
 import { focusOmnibox } from "../utils/dom";
+
+const Inspector = lazy(() => import("../components/PageTools/Inspector").then(m => ({ default: m.Inspector })));
+const HistoryPage = lazy(() => import("../components/HistoryPage/HistoryPage").then(m => ({ default: m.HistoryPage })));
+const DownloadsPage = lazy(() => import("../components/DownloadsPage/DownloadsPage").then(m => ({ default: m.DownloadsPage })));
+const SettingsPage = lazy(() => import("../components/SettingsPage/SettingsPage").then(m => ({ default: m.SettingsPage })));
 
 function isTyping(target: EventTarget | null): boolean {
   const element = target as HTMLElement | null;
@@ -295,6 +298,7 @@ export function App() {
   }, []);
 
   const overlayOpen =
+    passwordDialog.value ||
     whatsNewOpen.value ||
     !!sources.value ||
     shieldOpen.value ||
@@ -328,11 +332,11 @@ export function App() {
   } else if (!page || page === "altro://newtab") {
     content = <NewTab />;
   } else if (page === "altro://history") {
-    content = <HistoryPage />;
+    content = <Suspense fallback={null}><HistoryPage /></Suspense>;
   } else if (page === "altro://downloads") {
-    content = <DownloadsPage />;
+    content = <Suspense fallback={null}><DownloadsPage /></Suspense>;
   } else if (page === "altro://settings") {
-    content = <SettingsPage />;
+    content = <Suspense fallback={null}><SettingsPage /></Suspense>;
   } else {
     content = <div class="page-space" aria-hidden="true" />;
   }
@@ -356,6 +360,7 @@ export function App() {
         <div class="toolbar">
           <NavBar />
           <Omnibox />
+          {isDesktop && <PasswordPrompt />}
           {toolTarget && findTab.value === toolTarget && <FindBar key={toolTarget} id={toolTarget} url={page} />}
           <div class="chrome-actions">
             <ShieldButton />
@@ -418,7 +423,7 @@ export function App() {
 
       {content}
       {toolTarget && inspectorTab.value === toolTarget &&
-        <Inspector key={toolTarget} id={toolTarget} onClose={() => runShortcut("inspector")} />}
+        <Suspense fallback={null}><Inspector key={toolTarget} id={toolTarget} onClose={() => runShortcut("inspector")} /></Suspense>}
       <CommandPalette />
       <BrowserMenu />
       <TabContextMenu />

@@ -1,18 +1,13 @@
 import { useMemo, useRef, useState } from "preact/hooks";
-import type { HistoryEntry } from "../../ipc/bridge";
 import { clearHistory, favicons, history, navigate, openInNewTab, removeHistoryEntry } from "../../store/app";
 import { hostOf } from "../../utils/downloads";
-import { dayLabel } from "../../utils/dates";
+import { buildRows } from "../../utils/recordRows";
 import { useVirtualWindow } from "../../utils/virtualList";
 import { Icon } from "../ui/Icon";
 import { Favicon } from "../ui/Favicon";
 
 const HISTORY_DAY_HEIGHT = 44;
 const HISTORY_ROW_HEIGHT = 56;
-
-type HistoryRow =
-  | { type: "day"; key: string; label: string }
-  | { type: "entry"; key: string; item: HistoryEntry };
 
 const historyTime = new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" });
 
@@ -21,40 +16,10 @@ export function HistoryPage() {
   const search = useRef<HTMLInputElement>(null);
   const needle = query.trim().toLowerCase();
 
-  const items = useMemo(
-    () =>
-      history.value
-        .filter(
-          (item) =>
-            !needle ||
-            item.title.toLowerCase().includes(needle) ||
-            item.url.toLowerCase().includes(needle) ||
-            hostOf(item.url).toLowerCase().includes(needle),
-        )
-        .reverse(),
+  const { rows, count } = useMemo(
+    () => buildRows(history.value, needle, true),
     [needle, history.value],
   );
-
-  const rows = useMemo<HistoryRow[]>(() => {
-    const next: HistoryRow[] = [];
-    let previousDay = "";
-    const now = new Date();
-    const today = dayLabel(now.getTime() / 1000);
-    now.setDate(now.getDate() - 1);
-    const yesterday = dayLabel(now.getTime() / 1000);
-
-    for (const item of items) {
-      const label = dayLabel(item.visitedAt);
-      if (label !== previousDay) {
-        const prefix = label === today ? "Сегодня · " : label === yesterday ? "Вчера · " : "";
-        next.push({ type: "day", key: `day-${label}`, label: prefix + label });
-        previousDay = label;
-      }
-      next.push({ type: "entry", key: item.id, item });
-    }
-
-    return next;
-  }, [items]);
 
   const virtual = useVirtualWindow(rows, HISTORY_DAY_HEIGHT, HISTORY_ROW_HEIGHT);
   const visibleRows = rows.slice(virtual.start, virtual.end);
@@ -77,7 +42,7 @@ export function HistoryPage() {
         <header class="history-header">
           <h1 id="history-title">История</h1>
           <span class="history-total" aria-live="polite">
-            {needle ? `${items.length} из ${history.value.length}` : history.value.length}
+            {needle ? `${count} из ${history.value.length}` : history.value.length}
           </span>
           {history.value.length > 0 && (
             <button class="history-clear" type="button" onClick={clearHistory}>
@@ -109,7 +74,7 @@ export function HistoryPage() {
           )}
         </div>
 
-        {items.length === 0 ? (
+        {count === 0 ? (
           <div class="chrome-empty-state">
             <Icon name={needle ? "search" : "history"} size={32} />
             <strong>{needle ? "Ничего не найдено" : "История пока пуста"}</strong>

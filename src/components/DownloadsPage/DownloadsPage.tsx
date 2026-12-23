@@ -5,7 +5,7 @@ import {
 } from "../../store/app";
 import { useMemo, useState } from "preact/hooks";
 import { hostOf, statusOf, timeOf } from "../../utils/downloads";
-import { dayLabel } from "../../utils/dates";
+import { buildRows } from "../../utils/recordRows";
 import { useVirtualWindow } from "../../utils/virtualList";
 import { DownloadActions } from "../ui/DownloadActions";
 import { DownloadProgress } from "../ui/DownloadProgress";
@@ -13,10 +13,6 @@ import { Icon, type IconName } from "../ui/Icon";
 
 const DOWNLOAD_DAY_HEIGHT = 32;
 const DOWNLOAD_ROW_HEIGHT = 118;
-
-type DownloadRow =
-  | { type: "day"; key: string; label: string }
-  | { type: "entry"; key: string; item: (typeof downloads.value)[number] };
 
 function stateIcon(state: string): IconName {
   if (state === "completed") return "check";
@@ -28,35 +24,10 @@ export function DownloadsPage() {
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
 
-  const items = useMemo(
-    () =>
-      downloads.value
-        .filter(
-          (item) =>
-            !needle ||
-            item.fileName.toLowerCase().includes(needle) ||
-            item.url.toLowerCase().includes(needle) ||
-            hostOf(item.url).toLowerCase().includes(needle),
-        )
-        .reverse(),
+  const { rows, count } = useMemo(
+    () => buildRows(downloads.value, needle),
     [needle, downloads.value],
   );
-
-  const rows = useMemo<DownloadRow[]>(() => {
-    const next: DownloadRow[] = [];
-    let previousDay = "";
-
-    for (const item of items) {
-      const label = dayLabel(item.finishedAt ?? item.startedAt);
-      if (label !== previousDay) {
-        next.push({ type: "day", key: `day-${label}-${item.startedAt}`, label });
-        previousDay = label;
-      }
-      next.push({ type: "entry", key: item.id, item });
-    }
-
-    return next;
-  }, [items]);
 
   const virtual = useVirtualWindow(rows, DOWNLOAD_DAY_HEIGHT, DOWNLOAD_ROW_HEIGHT);
   const visibleRows = rows.slice(virtual.start, virtual.end);
@@ -90,11 +61,11 @@ export function DownloadsPage() {
         </header>
 
         <div class="chrome-list-meta">
-          <span>{needle ? `${items.length} из ${downloads.value.length} файлов` : `${downloads.value.length} файлов`}</span>
+          <span>{needle ? `${count} из ${downloads.value.length} файлов` : `${downloads.value.length} файлов`}</span>
           {virtual.enabled && <span>Список виртуализирован</span>}
         </div>
 
-        {items.length === 0 ? (
+        {count === 0 ? (
           <div class="chrome-empty-state">
             <Icon name="download" size={32} />
             <strong>{needle ? "Загрузки не найдены" : "Загрузок пока нет"}</strong>

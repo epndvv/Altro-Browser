@@ -5,6 +5,7 @@ import { Icon } from "../ui/Icon";
 import { showImport } from "../Welcome";
 import { isDesktop, type BrowserSnapshot } from "../../ipc/bridge";
 import { BookmarkImport } from "./BookmarkImport";
+import { Passwords } from "./Passwords";
 import { ShieldSettings } from "../Shield/Shield";
 
 const hotkeys = [
@@ -59,6 +60,7 @@ export function SettingsPage() {
         </section>
 
         <ShieldSettings />
+        {isDesktop && navigator.userAgent.includes("Windows") && <Passwords />}
 
         <section class="settings-section">
           <h2>Данные</h2>

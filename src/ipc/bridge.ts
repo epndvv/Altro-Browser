@@ -105,7 +105,7 @@ export const isDesktop =
 
 // Восстанавливаем пропущенные части из снимка, с которым отправлена команда.
 // Пока WebView отвечает, в store уже могло прийти более новое событие.
-async function tabCommand(command: string, args: Record<string, unknown>, known?: BrowserSnapshot) {
+async function snapshotCommand(command: string, args: Record<string, unknown>, known?: BrowserSnapshot) {
   const next = await invoke<BrowserSnapshot>(command, {
     ...args, faviconRevision: known?.faviconRevision, recordsRevision: known?.recordsRevision,
   });
@@ -128,7 +128,7 @@ const desktop = {
   },
 
   tabNew(privateTab = false, known?: BrowserSnapshot, target?: { input: string; pinned?: boolean }) {
-    return tabCommand("tab_new", { private: privateTab, ...target }, known);
+    return snapshotCommand("tab_new", { private: privateTab, ...target }, known);
   },
 
   /** До шести подсказок: история и закладки, отранжированные в Rust. */
@@ -137,51 +137,51 @@ const desktop = {
   },
 
   tabClose(id: string, known?: BrowserSnapshot) {
-    return tabCommand("tab_close", { id }, known);
+    return snapshotCommand("tab_close", { id }, known);
   },
 
   tabCloseForced(id: string, known?: BrowserSnapshot) {
-    return tabCommand("tab_close_force", { id }, known);
+    return snapshotCommand("tab_close_force", { id }, known);
   },
 
-  tabPin(id: string, pinned: boolean): Promise<BrowserSnapshot> {
-    return invoke<BrowserSnapshot>("tab_pin", { id, pinned });
+  tabPin(id: string, pinned: boolean, known?: BrowserSnapshot) {
+    return snapshotCommand("tab_pin", { id, pinned }, known);
   },
 
-  tabCloseOthers(id: string): Promise<BrowserSnapshot> {
-    return invoke<BrowserSnapshot>("tab_close_others", { id });
+  tabCloseOthers(id: string, known?: BrowserSnapshot) {
+    return snapshotCommand("tab_close_others", { id }, known);
   },
 
-  tabCloseRight(id: string): Promise<BrowserSnapshot> {
-    return invoke<BrowserSnapshot>("tab_close_right", { id });
+  tabCloseRight(id: string, known?: BrowserSnapshot) {
+    return snapshotCommand("tab_close_right", { id }, known);
   },
 
   tabSelect(id: string, known?: BrowserSnapshot) {
-    return tabCommand("tab_select", { id }, known);
+    return snapshotCommand("tab_select", { id }, known);
   },
 
-  tabMove(id: string, toIndex: number): Promise<BrowserSnapshot> {
-    return invoke<BrowserSnapshot>("tab_move", { id, toIndex });
+  tabMove(id: string, toIndex: number, known?: BrowserSnapshot) {
+    return snapshotCommand("tab_move", { id, toIndex }, known);
   },
 
-  navTo(id: string, input: string): Promise<BrowserSnapshot> {
-    return invoke<BrowserSnapshot>("nav_to", { id, input });
+  navTo(id: string, input: string, known?: BrowserSnapshot) {
+    return snapshotCommand("nav_to", { id, input }, known);
   },
 
-  navBack(id: string): Promise<BrowserSnapshot> {
-    return invoke<BrowserSnapshot>("nav_back", { id });
+  navBack(id: string, known?: BrowserSnapshot) {
+    return snapshotCommand("nav_back", { id }, known);
   },
 
-  navForward(id: string): Promise<BrowserSnapshot> {
-    return invoke<BrowserSnapshot>("nav_forward", { id });
+  navForward(id: string, known?: BrowserSnapshot) {
+    return snapshotCommand("nav_forward", { id }, known);
   },
 
-  navReload(id: string): Promise<BrowserSnapshot> {
-    return invoke<BrowserSnapshot>("nav_reload", { id });
+  navReload(id: string, known?: BrowserSnapshot) {
+    return snapshotCommand("nav_reload", { id }, known);
   },
 
-  navStop(id: string): Promise<BrowserSnapshot> {
-    return invoke<BrowserSnapshot>("nav_stop", { id });
+  navStop(id: string, known?: BrowserSnapshot) {
+    return snapshotCommand("nav_stop", { id }, known);
   },
 
   uiOverlay(active: boolean): Promise<void> {
@@ -193,57 +193,57 @@ const desktop = {
     return invoke<void>("ui_focus_tab");
   },
 
-  historyClear(): Promise<BrowserSnapshot> {
-    return invoke<BrowserSnapshot>("history_clear");
+  historyClear(known?: BrowserSnapshot) {
+    return snapshotCommand("history_clear", {}, known);
   },
 
-  historyRemove(id: string): Promise<BrowserSnapshot> {
-    return invoke<BrowserSnapshot>("history_remove", { id });
+  historyRemove(id: string, known?: BrowserSnapshot) {
+    return snapshotCommand("history_remove", { id }, known);
   },
 
-  bookmarkToggle(id: string): Promise<BrowserSnapshot> {
-    return invoke<BrowserSnapshot>("bookmark_toggle", { id });
+  bookmarkToggle(id: string, known?: BrowserSnapshot) {
+    return snapshotCommand("bookmark_toggle", { id }, known);
   },
 
   bookmarksImport(entries: [string, string, string[]][], asTabs: boolean): Promise<[BrowserSnapshot, number]> {
     return invoke<[BrowserSnapshot, number]>("bookmarks_import", { entries, asTabs });
   },
 
-  bookmarkSave(input: BookmarkInput): Promise<BrowserSnapshot> {
-    return invoke<BrowserSnapshot>("bookmark_save", {
+  bookmarkSave(input: BookmarkInput, known?: BrowserSnapshot) {
+    return snapshotCommand("bookmark_save", {
       id: input.id,
       title: input.title,
       url: input.url,
-    });
+    }, known);
   },
 
-  bookmarkRemove(id: string): Promise<BrowserSnapshot> {
-    return invoke<BrowserSnapshot>("bookmark_remove", { id });
+  bookmarkRemove(id: string, known?: BrowserSnapshot) {
+    return snapshotCommand("bookmark_remove", { id }, known);
   },
 
-  downloadsClear(): Promise<BrowserSnapshot> {
-    return invoke<BrowserSnapshot>("downloads_clear");
+  downloadsClear(known?: BrowserSnapshot) {
+    return snapshotCommand("downloads_clear", {}, known);
   },
 
-  downloadsRemove(id: string): Promise<BrowserSnapshot> {
-    return invoke<BrowserSnapshot>("downloads_remove", { id });
+  downloadsRemove(id: string, known?: BrowserSnapshot) {
+    return snapshotCommand("downloads_remove", { id }, known);
   },
 
-  downloadPause(id: string): Promise<BrowserSnapshot> {
-    return invoke<BrowserSnapshot>("download_pause", { id });
+  downloadPause(id: string, known?: BrowserSnapshot) {
+    return snapshotCommand("download_pause", { id }, known);
   },
 
-  downloadResume(id: string): Promise<BrowserSnapshot> {
-    return invoke<BrowserSnapshot>("download_resume", { id });
+  downloadResume(id: string, known?: BrowserSnapshot) {
+    return snapshotCommand("download_resume", { id }, known);
   },
 
-  downloadCancel(id: string): Promise<BrowserSnapshot> {
-    return invoke<BrowserSnapshot>("download_cancel", { id });
+  downloadCancel(id: string, known?: BrowserSnapshot) {
+    return snapshotCommand("download_cancel", { id }, known);
   },
 
   /** Удаляет файл завершённой загрузки в корзину; путь на фронт не передаётся. */
-  downloadDelete(id: string): Promise<BrowserSnapshot> {
-    return invoke<BrowserSnapshot>("download_delete", { id });
+  downloadDelete(id: string, known?: BrowserSnapshot) {
+    return snapshotCommand("download_delete", { id }, known);
   },
 
   /** Открывает завершённый файл системной программой по умолчанию. */

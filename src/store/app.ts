@@ -162,20 +162,24 @@ export function applySnapshot(next: BrowserUpdate) {
 
   const nextTabs = reuseItems(previous.tabs, next.tabs);
   if (next.activeTabId !== previous.activeTabId) shieldOpen.value = false;
-  if (nextTabs !== previous.tabs) {
+  if (nextTabs !== previous.tabs && (nextTabs.length < previous.tabs.length ||
+    previous.tabs.some((tab, i) => tab.id !== nextTabs[i].id))) {
     const ids = new Set(nextTabs.map((tab) => tab.id));
     const removed = previous.tabs
       .filter((tab) => !tab.private && !ids.has(tab.id))
       .map(({ url, pinned }) => ({ url, pinned }));
     if (removed.length) closedTabs.value = [...closedTabs.value, ...removed].slice(-50);
   }
+  // Full WebView events also carry revision numbers. Avoid comparing every
+  // record when only a page title or its loading state changed.
+  const sameRecords = next.recordsRevision !== undefined && next.recordsRevision === previous.recordsRevision;
   browser.value = {
     ...next,
     tabs: nextTabs,
     extensionNames: sameStrings(previous.extensionNames, next.extensionNames)
       ? previous.extensionNames : next.extensionNames,
-    history: reuseItems(previous.history, next.history),
-    bookmarks: reuseItems(previous.bookmarks, next.bookmarks),
+    history: sameRecords ? previous.history : reuseItems(previous.history, next.history),
+    bookmarks: sameRecords ? previous.bookmarks : reuseItems(previous.bookmarks, next.bookmarks),
     downloads: currentDownloads,
     favicons: next.faviconRevision !== undefined && next.faviconRevision === previous.faviconRevision
       ? previous.favicons
@@ -214,15 +218,15 @@ export function closeTab(id: string, force = false): Promise<void> {
 export async function togglePin(id: string): Promise<void> {
   const tab = tabs.value.find((item) => item.id === id);
   if (!tab) return;
-  applySnapshot(await ipc.tabPin(id, !tab.pinned));
+  applySnapshot(await ipc.tabPin(id, !tab.pinned, browser.peek()));
 }
 
 export async function closeOtherTabs(id: string): Promise<void> {
-  applySnapshot(await ipc.tabCloseOthers(id));
+  applySnapshot(await ipc.tabCloseOthers(id, browser.peek()));
 }
 
 export async function closeTabsToRight(id: string): Promise<void> {
-  applySnapshot(await ipc.tabCloseRight(id));
+  applySnapshot(await ipc.tabCloseRight(id, browser.peek()));
 }
 
 export async function reopenClosedTab(): Promise<void> {
@@ -261,7 +265,7 @@ export function switchTab(action: string): Promise<void> {
 
 /** Переставляет вкладку, не трогая её WebView и активную страницу. */
 export async function moveTab(id: string, toIndex: number): Promise<void> {
-  applySnapshot(await ipc.tabMove(id, toIndex));
+  applySnapshot(await ipc.tabMove(id, toIndex, browser.peek()));
 }
 
 export async function navigate(input: string): Promise<void> {
@@ -269,36 +273,36 @@ export async function navigate(input: string): Promise<void> {
   const id = activeTabId.value;
   if (!id) return;
   // Two quick submissions on a new tab must share one native WebView.
-  return enqueueTab(async () => applySnapshot(await ipc.navTo(id, input)));
+  return enqueueTab(async () => applySnapshot(await ipc.navTo(id, input, browser.peek())));
 }
 
 export async function navBack(): Promise<void> {
   const id = activeTabId.value;
   if (!id) return;
-  applySnapshot(await ipc.navBack(id));
+  applySnapshot(await ipc.navBack(id, browser.peek()));
 }
 
 export async function navForward(): Promise<void> {
   const id = activeTabId.value;
   if (!id) return;
-  applySnapshot(await ipc.navForward(id));
+  applySnapshot(await ipc.navForward(id, browser.peek()));
 }
 
 export async function navReload(id?: string): Promise<void> {
   const target = id ?? activeTabId.value;
   if (!target) return;
   const failed = tabs.value.find(t => t.id === target && t.loadError);
-  if (failed) { applySnapshot(await ipc.navTo(target, failed.url)); return; }
-  applySnapshot(await ipc.navReload(target));
+  if (failed) { applySnapshot(await ipc.navTo(target, failed.url, browser.peek())); return; }
+  applySnapshot(await ipc.navReload(target, browser.peek()));
 }
 
 export async function navStop(id = activeTabId.value): Promise<void> {
   if (!id || !tabs.value.some(tab => tab.id === id && tab.loading)) return;
-  applySnapshot(await ipc.navStop(id));
+  applySnapshot(await ipc.navStop(id, browser.peek()));
 }
 
 export async function removeHistoryEntry(id: string): Promise<void> {
-  applySnapshot(await ipc.historyRemove(id));
+  applySnapshot(await ipc.historyRemove(id, browser.peek()));
 }
 
 export function clearHistory(): void {
@@ -306,21 +310,21 @@ export function clearHistory(): void {
 }
 
 export async function confirmHistoryClear(): Promise<void> {
-  applySnapshot(await ipc.historyClear());
+  applySnapshot(await ipc.historyClear(browser.peek()));
   historyClearOpen.value = false;
 }
 
 export async function clearDownloads(): Promise<void> {
-  applySnapshot(await ipc.downloadsClear());
+  applySnapshot(await ipc.downloadsClear(browser.peek()));
 }
 
 export async function removeDownload(id: string): Promise<void> {
-  applySnapshot(await ipc.downloadsRemove(id));
+  applySnapshot(await ipc.downloadsRemove(id, browser.peek()));
 }
 
 export async function pauseDownload(id: string): Promise<void> {
   try {
-    applySnapshot(await ipc.downloadPause(id));
+    applySnapshot(await ipc.downloadPause(id, browser.peek()));
   } catch (error) {
     console.error("Не удалось поставить загрузку на паузу", error);
   }
@@ -328,7 +332,7 @@ export async function pauseDownload(id: string): Promise<void> {
 
 export async function resumeDownload(id: string): Promise<void> {
   try {
-    applySnapshot(await ipc.downloadResume(id));
+    applySnapshot(await ipc.downloadResume(id, browser.peek()));
   } catch (error) {
     console.error("Не удалось продолжить загрузку", error);
   }
@@ -336,7 +340,7 @@ export async function resumeDownload(id: string): Promise<void> {
 
 export async function cancelDownload(id: string): Promise<void> {
   try {
-    applySnapshot(await ipc.downloadCancel(id));
+    applySnapshot(await ipc.downloadCancel(id, browser.peek()));
   } catch (error) {
     console.error("Не удалось отменить загрузку", error);
   }
@@ -345,7 +349,7 @@ export async function cancelDownload(id: string): Promise<void> {
 /** Удаляет скачанный файл в корзину. Подтверждение — в интерфейсе. */
 export async function deleteDownload(id: string): Promise<void> {
   try {
-    applySnapshot(await ipc.downloadDelete(id));
+    applySnapshot(await ipc.downloadDelete(id, browser.peek()));
   } catch (error) {
     console.error("Не удалось удалить файл", error);
   }
@@ -370,16 +374,16 @@ export async function showDownloadInFolder(id: string): Promise<void> {
 export async function toggleBookmark(id?: string): Promise<void> {
   const target = id ?? activeTabId.value;
   if (!target) return;
-  applySnapshot(await ipc.bookmarkToggle(target));
+  applySnapshot(await ipc.bookmarkToggle(target, browser.peek()));
 }
 
 /** Создаёт («id: null») или редактирует закладку; ошибки IPC остаются для формы. */
 export async function saveBookmark(input: BookmarkInput): Promise<void> {
-  applySnapshot(await ipc.bookmarkSave(input));
+  applySnapshot(await ipc.bookmarkSave(input, browser.peek()));
 }
 
 export async function removeBookmark(id: string): Promise<void> {
-  applySnapshot(await ipc.bookmarkRemove(id));
+  applySnapshot(await ipc.bookmarkRemove(id, browser.peek()));
 }
 
 /** Открывает страницу в отдельной вкладке — так ведут себя внутренние страницы Chrome. */

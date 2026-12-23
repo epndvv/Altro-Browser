@@ -28,6 +28,23 @@ try {
   assert.deepEqual(rangeFor(offsets, offsets[500] + 0.1, 600), { start: 492, end: 519 });
   assert.deepEqual(rangeFor(offsets, offsets[999], 600), { start: 990, end: 1000 });
 
+  const { buildRows } = await server.ssrLoadModule("/src/utils/recordRows.ts");
+  const { dayLabel } = await server.ssrLoadModule("/src/utils/dates.ts");
+  const midnight = new Date(2026, 2, 9).getTime() / 1000;
+  const visit = { id: "1", visitedAt: midnight - 1, title: "Тест", url: "https://пример.рф/" };
+  const visits = [visit, { ...visit, id: "2", visitedAt: midnight }, { ...visit, id: "3" }];
+  const grouped = buildRows(visits, "тест");
+  assert.equal(grouped.count, 3);
+  assert.deepEqual(grouped.rows.map(r => r.label ?? r.item.id), [
+    dayLabel(midnight - 1), "3", dayLabel(midnight), "2", dayLabel(midnight - 1), "1",
+  ]);
+  assert.equal(new Set(grouped.rows.map(r => r.key)).size, grouped.rows.length);
+  assert.equal(buildRows(visits, "xn--e1afmkfd").count, 3);
+  assert.equal(buildRows([{ ...visit, title: "changed" }], "тест").count, 0);
+  const download = { id: "d", fileName: "Example.zip", url: visit.url, startedAt: midnight - 1 };
+  assert.equal(buildRows([download], "zip").rows[0].label, dayLabel(midnight - 1));
+  assert.equal(buildRows([{ ...download, finishedAt: midnight }], "").rows[0].label, dayLabel(midnight));
+
   const { ipc } = await server.ssrLoadModule("/src/ipc/bridge.ts");
   const {
     applySnapshot, tabs, activeTabId, closedTabs, downloads, downloadsOpen,
@@ -114,6 +131,16 @@ try {
   assert.deepEqual(extensionNames.value, []);
   assert.deepEqual(bookmarks.value[0].folder, ["Moved"]);
 
+  applySnapshot({ ...profile, recordsRevision: 20, sequence: 18 });
+  const saved = bookmarks.value;
+  applySnapshot({ ...profile, recordsRevision: 20, sequence: 19, bookmarks: [], history: [] });
+  assert.equal(bookmarks.value, saved);
+  assert.equal(history.value.length, profile.history.length);
+  applySnapshot({ ...profile, recordsRevision: 22, sequence: 20, bookmarks: [], history: [] });
+  assert.equal(bookmarks.value.length + history.value.length, 0);
+  applySnapshot({ ...profile, recordsRevision: 20, sequence: 19 });
+  assert.equal(bookmarks.value.length + history.value.length, 0);
+
   const [privateCopy, restored] = await Promise.all([
     ipc.tabNew(true, undefined, { input: "https://private.example/copy" }),
     ipc.tabNew(false, undefined, { input: "https://restored.example/", pinned: true }),
@@ -121,7 +148,39 @@ try {
   assert.ok(privateCopy.tabs.some(t => t.private && t.url === "https://private.example/copy"));
   assert.ok(restored.tabs.some(t => t.pinned && t.url === "https://restored.example/"));
   assert.ok(restored.history.every(h => !h.url.includes("private.example")));
-  console.log("OK: demo, tab restoration, privacy and out-of-order downloads");
+  // A command must restore only the portions acknowledged by the backend,
+  // even when an empty array means the last item really was removed.
+  const known = { ...profile, faviconRevision: 7, recordsRevision: 12, favicons: { example: "icon" } };
+  let reply = { ...known, history: [], bookmarks: [], favicons: {} };
+  window.__TAURI_INTERNALS__ = {
+    async invoke(command, args) {
+      assert.equal(args.faviconRevision, 7);
+      assert.equal(args.recordsRevision, 12);
+      assert.equal(args.id, id);
+      assert.ok(["nav_to", "tab_move", "download_pause", "history_remove", "bookmark_remove"].includes(command));
+      return structuredClone(reply);
+    },
+  };
+  const { ipc: desktop } = await server.ssrLoadModule("/src/ipc/bridge.ts?desktop-test");
+  for (const result of [
+    await desktop.navTo(id, "altro://settings", known),
+    await desktop.tabMove(id, 1, known),
+    await desktop.downloadPause(id, known),
+  ]) {
+    assert.equal(result.favicons, known.favicons);
+    assert.equal(result.bookmarks, known.bookmarks);
+    assert.equal(result.history, known.history);
+  }
+  reply.recordsRevision++;
+  const removed = await desktop.historyRemove(id, known);
+  assert.deepEqual(removed.history, []);
+  assert.equal(removed.favicons, known.favicons);
+  reply.faviconRevision++;
+  const changedBoth = await desktop.bookmarkRemove(id, known);
+  assert.deepEqual(changedBoth.bookmarks, []);
+  assert.deepEqual(changedBoth.favicons, {});
+  delete window.__TAURI_INTERNALS__;
+  console.log("OK: demo, tab restoration, privacy, download ordering, record rows and IPC revisions");
 } finally {
   await server.close();
 }
