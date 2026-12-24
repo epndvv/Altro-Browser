@@ -7,7 +7,7 @@
 @import url("./tokens.css");
 @import url("./base.css");
 
-header, nav, nav a, .brand, .btn, footer .container, .platform {
+header, nav, nav a, .brand, .btn, footer .container {
   display: flex;
   align-items: center;
 }
@@ -58,8 +58,12 @@ h1 { font-size: clamp(4rem, 8vw - 0.875rem, 6.5rem); line-height: 1.06; }
 .btn:active { background: var(--color-focus); color: var(--color-accent-ink); }
 .btn[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
 .btn[aria-busy="true"] { cursor: progress; }
-.platform { margin-top: var(--space-md); font-size: var(--text-sm); color: var(--color-muted); }
-.platform span { margin-left: var(--space-md); padding-left: var(--space-md); border-left: 1px solid var(--color-rule-2); }
+.platform {
+  margin-top: var(--space-md);
+  font-size: var(--text-sm);
+  color: var(--color-muted);
+  text-wrap: balance;
+}
 .fold { width: 100%; }
 
 @media (max-width: 60rem) {
@@ -80,6 +84,7 @@ h1 { font-size: clamp(4rem, 8vw - 0.875rem, 6.5rem); line-height: 1.06; }
   .fold { max-width: 380px; }
 }
 @media (max-width: 32rem) {
+  .intro .btn { padding-inline: var(--space-md); font-size: var(--text-sm); }
   .brand { font-size: 0; gap: 0; }
   nav { font-size: var(--text-sm); gap: var(--space-sm); }
 }
