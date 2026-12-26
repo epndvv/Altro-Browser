@@ -1,12 +1,9 @@
 import { useLayoutEffect, useRef } from "preact/hooks";
 import { runningVersion, whatsNewOpen } from "../../updater";
 import { Icon, type IconName } from "../ui/Icon";
-
 // Update these highlights when preparing each release. Bundled for offline use.
 const changes: [IconName, string, string][] = [
-  ["shield", "Локальный менеджер паролей", "В настройках можно искать, добавлять и менять пароли. Записи шифруются средствами Windows."],
-  ["enter", "Вход на сайты", "После отправки формы Altro предложит сохранить или обновить пароль. При следующем входе выберите логин на панели браузера."],
-  ["plus", "Генератор паролей", "При регистрации нажмите «Сгенерировать пароль». Altro подставит его и в поле подтверждения."],
+  ["plus", "Обновлённый менеджер загрузок", "Переработана работа с загрузками файлов в браузере."],
 ];
 
 export function WhatsNew() {

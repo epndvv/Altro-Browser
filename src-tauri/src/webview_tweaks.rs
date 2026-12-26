@@ -34,6 +34,40 @@ fn forget_download_operation(path: &str, operation: &ICoreWebView2DownloadOperat
     });
 }
 
+/// Перед Cancel исключаем операцию из реестра. Синхронный StateChanged
+/// отменяемой операции не должен переводить запись движка в failed.
+#[cfg(windows)]
+pub(crate) fn release_native_download(path: &str) -> bool {
+    use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS;
+    let Some(operation) = OPERATIONS.with(|ops| ops.borrow().get(path).cloned()) else {
+        return false;
+    };
+    let mut status = Default::default();
+    let (mut received, mut total) = (0, 0);
+    unsafe {
+        // Если проверка затянулась и WebView2 уже скачал заметную часть,
+        // оставляем ему файл, чтобы не терять полученные байты.
+        if operation.State(&mut status).is_err()
+            || status != COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS
+            || operation.BytesReceived(&mut received).is_err()
+            || operation.TotalBytesToReceive(&mut total).is_err()
+            || received < 0
+            || received >= total / 8
+            || !current_operation(path, &operation)
+        {
+            return false;
+        }
+        forget_download_operation(path, &operation);
+        if operation.Cancel().is_ok() {
+            return true;
+        }
+    }
+    OPERATIONS.with(|ops| {
+        ops.borrow_mut().entry(path.to_owned()).or_insert(operation);
+    });
+    false
+}
+
 /// Pause/Resume/Cancel по пути операции. Вызывать только на главном потоке.
 #[cfg(windows)]
 pub fn control_download(path: &str, action: DownloadAction) -> bool {
@@ -552,18 +586,21 @@ fn antivirus_requires_a_positive_detection() {
 pub fn track_download_progress(
     webview: &tauri::Webview<tauri::Wry>,
     state: crate::state::AppState,
+    private: bool,
 ) {
     use tauri::webview::PlatformWebview;
     use webview2_com::{
         take_pwstr, BytesReceivedChangedEventHandler, DownloadStartingEventHandler,
         Microsoft::Web::WebView2::Win32::{
-            ICoreWebView2_4, COREWEBVIEW2_DOWNLOAD_STATE, COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED,
-            COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS,
+            ICoreWebView2_4, COREWEBVIEW2_DOWNLOAD_STATE,
+            COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED, COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS,
         },
         StateChangedEventHandler,
     };
+    use tauri::Manager;
     use windows::core::{Interface, PWSTR};
 
+    let app = webview.app_handle().clone();
     let _ = webview.with_webview(move |platform: PlatformWebview| unsafe {
         let controller = platform.controller();
         let Ok(core) = controller.CoreWebView2() else {
@@ -573,6 +610,11 @@ pub fn track_download_progress(
             return;
         };
 
+        let candidate = if private {
+            None
+        } else {
+            crate::download_engine::browser::observe(&core).ok()
+        };
         let mut token = 0i64;
         let _ = core4.add_DownloadStarting(
             &DownloadStartingEventHandler::create(Box::new(move |_, args| {
@@ -679,6 +721,12 @@ pub fn track_download_progress(
                     &mut progress_token,
                 );
 
+                if let Some(candidate) = &candidate {
+                    let response = candidate.borrow_mut().take(&url);
+                    if let Some(response) = response {
+                        response.try_accelerate(&app, &state, &url, &path, &operation);
+                    }
+                }
                 Ok(())
             })),
             &mut token,
@@ -690,6 +738,7 @@ pub fn track_download_progress(
 pub fn track_download_progress(
     _webview: &tauri::Webview<tauri::Wry>,
     _state: crate::state::AppState,
+    _private: bool,
 ) {
 }
 

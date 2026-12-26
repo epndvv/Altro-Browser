@@ -61,7 +61,7 @@ fn open_download(path: &Path, mode: OpenMode) -> AppResult<()> {
 }
 
 /// Расширения, которые могут выполнить код при открытии файла.
-fn is_risky_download(path: &Path) -> bool {
+pub(crate) fn is_risky_download(path: &Path) -> bool {
     let extension = path
         .extension()
         .and_then(OsStr::to_str)
@@ -515,6 +515,8 @@ pub async fn downloads_clear(
 ) -> AppResult<BrowserSnapshot> {
     // Убирая список, останавливаем живые операции: иначе они продолжат
     // качаться без записи и без единой кнопки управления.
+    #[cfg(windows)]
+    crate::download_engine::cancel_all();
     for path in state.active_download_paths()? {
         run_download_action(&app, &path, DownloadAction::Cancel);
     }
@@ -531,8 +533,15 @@ pub async fn downloads_remove(
     id: String,
 ) -> AppResult<BrowserSnapshot> {
     // Активную загрузку нельзя просто «спрятать»: сначала отменяем операцию.
-    if let Ok(path) = state.active_download_path(&id) {
-        run_download_action(&app, &path, DownloadAction::Cancel);
+    // Загрузки движка отменяются по id, нативные — через WebView2 по пути.
+    #[cfg(windows)]
+    let engine_managed = crate::download_engine::cancel(&id);
+    #[cfg(not(windows))]
+    let engine_managed = false;
+    if !engine_managed {
+        if let Ok(path) = state.active_download_path(&id) {
+            run_download_action(&app, &path, DownloadAction::Cancel);
+        }
     }
     state.remove_download(&id)?;
     state.snapshot_for_tab(favicon_revision, records_revision)
@@ -547,8 +556,12 @@ pub async fn download_pause(
     id: String,
 ) -> AppResult<BrowserSnapshot> {
     let path = state.active_download_path(&id)?;
-    // Фиксируем паузу до COM-вызова: StateChanged должен увидеть наше состояние.
+    // И StateChanged, и хук движка могут сообщить итоговые байты сразу.
     state.set_download_paused(&id, true)?;
+    #[cfg(windows)]
+    if crate::download_engine::pause(&id) {
+        return state.snapshot_for_tab(favicon_revision, records_revision);
+    }
     if !run_download_action(&app, &path, DownloadAction::Pause) {
         state.set_download_paused(&id, false)?;
         return Err(AppError::new("Не удалось поставить загрузку на паузу"));
@@ -564,8 +577,13 @@ pub async fn download_resume(
     app: AppHandle,
     id: String,
 ) -> AppResult<BrowserSnapshot> {
-    let path = state.active_download_path(&id)?;
     state.set_download_paused(&id, false)?;
+    // Движок сам поднимет воркеры и докачает недостающие куски.
+    #[cfg(windows)]
+    if crate::download_engine::resume(&id) {
+        return state.snapshot_for_tab(favicon_revision, records_revision);
+    }
+    let path = state.active_download_path(&id)?;
     if !run_download_action(&app, &path, DownloadAction::Resume) {
         state.mark_download_resume_failed(&id)?;
         return Err(AppError::new("Не удалось продолжить загрузку"));
@@ -581,6 +599,11 @@ pub async fn download_cancel(
     app: AppHandle,
     id: String,
 ) -> AppResult<BrowserSnapshot> {
+    #[cfg(windows)]
+    if crate::download_engine::cancel(&id) {
+        state.mark_download_cancelled(&id)?;
+        return state.snapshot_for_tab(favicon_revision, records_revision);
+    }
     let path = state.active_download_path(&id)?;
     state.mark_download_cancelled(&id)?;
     run_download_action(&app, &path, DownloadAction::Cancel);

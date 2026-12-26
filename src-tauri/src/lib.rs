@@ -1,5 +1,7 @@
 mod commands;
 #[cfg(windows)]
+mod download_engine;
+#[cfg(windows)]
 mod passwords;
 mod migration;
 mod diagnostics;
@@ -83,7 +85,7 @@ pub fn run() {
             webview_tweaks::disable_browser_accelerators(&chrome);
             webview_tweaks::track_accelerators(&chrome, app.handle().clone(), state.inner().clone());
             webview_tweaks::configure_context_menus(&chrome, None);
-            webview_tweaks::track_download_progress(&chrome, state.inner().clone());
+            webview_tweaks::track_download_progress(&chrome, state.inner().clone(), false);
             state.attach(window, chrome)?;
             // Сначала возвращаем вкладки из сессии, и только затем хром просит снимок.
             state.restore_session(app.handle().clone())?;

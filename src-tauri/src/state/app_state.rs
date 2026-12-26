@@ -1818,7 +1818,7 @@ impl AppState {
         webview_tweaks::configure_context_menus(&webview, Some((self.clone(), app.clone())));
         webview_tweaks::track_accelerators(&webview, app.clone(), self.clone());
         webview_tweaks::track_navigation(&webview, self.clone(), app, id.to_string(), private);
-        webview_tweaks::track_download_progress(&webview, self.clone());
+        webview_tweaks::track_download_progress(&webview, self.clone(), private);
         webview_tweaks::track_favicon(&webview, self.clone(), id.to_string());
         // Set the flag before navigating. A fast completion must not be
         // overwritten when the WebView is attached below.
@@ -2039,6 +2039,181 @@ impl AppState {
         Ok(())
     }
 
+    /// id активной записи, которую движок может взять на себя вместо WebView2.
+    /// Вызывается из обработчика `DownloadStarting` уже после `on_download` (wry),
+    /// поэтому запись к этому моменту создана.
+    #[cfg(windows)]
+    pub fn download_for_engine(&self, path: &str, url: &str) -> Option<String> {
+        let data = self.0.data.lock().ok()?;
+        // OPERATIONS хранит только последнюю операцию для пути. Сначала ищем
+        // её, затем проверяем URL и состояние, не возвращаясь к старым записям.
+        data.downloads.iter().rev()
+            .find(|item| item.path.as_deref() == Some(path))
+            .filter(|item| item.state == "active" && item.url == url)
+            .map(|item| item.id.clone())
+    }
+
+    /// Исходная операция продолжает работу, пока не готовы клиент и временный файл.
+    #[cfg(windows)]
+    pub fn start_engine_download(
+        &self,
+        id: &str,
+        prepared: crate::download_engine::Prepared,
+        take_over: impl FnOnce() -> bool,
+    ) -> bool {
+        use crate::download_engine::{self, Hooks};
+
+        let started_state = self.clone();
+        let started_id = id.to_string();
+        let progress_state = self.clone();
+        let progress_id = id.to_string();
+        let finished_state = self.clone();
+        let finished_id = id.to_string();
+        let hooks = Hooks {
+            started: Box::new(move |path, total| {
+                let _ = started_state.engine_download_started(&started_id, path, total);
+            }),
+            progress: Box::new(move |received, total| {
+                let _ = progress_state.engine_download_progress(&progress_id, received, total);
+            }),
+            finished: Box::new(move |finished| {
+                let _ = finished_state.engine_download_finished(&finished_id, &finished);
+            }),
+        };
+        download_engine::start_prepared(prepared, hooks, take_over)
+    }
+
+    #[cfg(windows)]
+    fn engine_download_started(&self, id: &str, path: &Path, total: Option<u64>) -> AppResult<()> {
+        {
+            let mut data = lock(&self.0.data)?;
+            let Some(item) = data.downloads.iter_mut().find(|item| item.id == id) else {
+                return Ok(());
+            };
+            item.path = Some(path.to_string_lossy().into_owned());
+            if let Some(name) = path.file_name().and_then(|value| value.to_str()) {
+                if !name.is_empty() {
+                    item.file_name = name.to_string();
+                }
+            }
+            item.total_bytes = total;
+            item.received_bytes = 0;
+            item.progress = Some(0.0);
+            item.speed = None;
+            if item.state == "active" {
+                item.can_resume = true;
+            }
+            data.download_samples.remove(id);
+        }
+        self.schedule_update(Update::Downloads);
+        self.schedule_save();
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    fn engine_download_progress(&self, id: &str, received: u64, total: Option<u64>) -> AppResult<()> {
+        let mut data = lock(&self.0.data)?;
+        let Some(index) = data.downloads.iter().position(|item| item.id == id) else {
+            return Ok(());
+        };
+        if !matches!(data.downloads[index].state.as_str(), "active" | "paused") {
+            return Ok(());
+        }
+        let paused = data.downloads[index].state == "paused";
+        let speed = if paused { 0 } else { Self::record_download_speed(&mut data, id, received) };
+        let item = &mut data.downloads[index];
+        item.received_bytes = received;
+        if total.is_some() {
+            item.total_bytes = total;
+        }
+        item.progress = item.total_bytes.map(|value| {
+            if value == 0 {
+                100.0
+            } else {
+                (received as f64 / value as f64 * 100.).clamp(0., 100.) as f32
+            }
+        });
+        item.speed = if paused { None } else { (speed > 0).then_some(speed) };
+        drop(data);
+        self.schedule_update(Update::Downloads);
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    fn engine_download_finished(
+        &self,
+        id: &str,
+        finished: &crate::download_engine::Finished,
+    ) -> AppResult<()> {
+        use crate::download_engine::Finished;
+
+        let mut save = false;
+        {
+            let mut data = lock(&self.0.data)?;
+            let Some(index) = data.downloads.iter().position(|item| item.id == id) else {
+                return Ok(());
+            };
+            match finished {
+                Finished::Completed { path, size } => {
+                    // Completed возможен только после атомарной публикации.
+                    // Если Cancel пришёл позже, файл уже сохранён.
+                    data.download_samples.remove(id);
+                    let item = &mut data.downloads[index];
+                    item.state = "completed".into();
+                    item.can_resume = false;
+                    item.speed = None;
+                    item.failure_reason = None;
+                    item.deleted = false;
+                    item.received_bytes = *size;
+                    item.total_bytes = Some(*size);
+                    item.progress = Some(100.0);
+                    item.finished_at = Some(unix_seconds());
+                    item.path = Some(path.to_string_lossy().into_owned());
+                    if let Some(name) = path.file_name().and_then(|value| value.to_str()) {
+                        if !name.is_empty() {
+                            item.file_name = name.to_string();
+                        }
+                    }
+                    save = true;
+                }
+                Finished::Failed { reason, can_resume } => {
+                    if data.downloads[index].state == "active" {
+                        data.download_samples.remove(id);
+                        let item = &mut data.downloads[index];
+                        item.state = "failed".into();
+                        item.failure_reason = reason.map(str::to_owned);
+                        item.can_resume = *can_resume;
+                        item.speed = None;
+                        item.finished_at = Some(unix_seconds());
+                        save = true;
+                    }
+                }
+                Finished::Paused { received } => {
+                    if data.downloads[index].state == "paused" {
+                        let item = &mut data.downloads[index];
+                        item.received_bytes = *received;
+                        item.can_resume = true;
+                        item.speed = None;
+                        item.progress = item.total_bytes.map(|value| {
+                            if value == 0 {
+                                100.0
+                            } else {
+                                (*received as f64 / value as f64 * 100.).clamp(0., 100.) as f32
+                            }
+                        });
+                        self.schedule_save();
+                    }
+                }
+                Finished::Cancelled => {}
+            }
+        }
+        self.schedule_update(Update::Downloads);
+        if save {
+            self.save_store()?;
+        }
+        Ok(())
+    }
+
     /// Ищет загрузку по пути из WebView2. URL может повторяться, поэтому
     /// он используется только как запасной ключ, когда активна одна загрузка.
     fn download_index(data: &Data, path: &str, url: &str) -> Option<usize> {
@@ -2122,6 +2297,10 @@ impl AppState {
             );
             return 0;
         };
+        if received < sample.bytes {
+            *sample = DownloadSample { bytes: received, at: now, speed: 0 };
+            return 0;
+        }
         let seconds = now.saturating_duration_since(sample.at).as_secs_f64();
         // Обновляем время и счётчик вместе, иначе частые события теряют часть байтов.
         if seconds >= 0.2 {
@@ -2849,6 +3028,25 @@ mod tests {
         assert_eq!(pending.next_deadline(), Some(save));
         assert_eq!(pending.take_due(save), (None, true));
         assert_eq!(pending.next_deadline(), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn download_probe_cannot_take_over_a_reused_native_path() {
+        let state = AppState::new();
+        let old = test_download("d-1", "same.bin", "active");
+        let url = old.url.clone();
+        lock(&state.0.data).unwrap().downloads.push(old);
+        assert_eq!(state.download_for_engine("same.bin", &url).as_deref(), Some("d-1"));
+        let mut newer = test_download("d-2", "same.bin", "active");
+        newer.url.push_str("?other");
+        let new_url = newer.url.clone();
+        lock(&state.0.data).unwrap().downloads.push(newer);
+        assert_eq!(state.download_for_engine("same.bin", &url), None);
+        assert_eq!(state.download_for_engine("same.bin", &new_url).as_deref(), Some("d-2"));
+        state.set_download_paused("d-2", true).unwrap();
+        assert_eq!(state.download_for_engine("same.bin", &new_url), None);
+        assert_eq!(state.download_for_engine("same.bin", &url), None);
     }
 
     #[test]
