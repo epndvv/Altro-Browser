@@ -3,7 +3,8 @@ import { runningVersion, whatsNewOpen } from "../../updater";
 import { Icon, type IconName } from "../ui/Icon";
 // Update these highlights when preparing each release. Bundled for offline use.
 const changes: [IconName, string, string][] = [
-  ["plus", "Обновлённый менеджер загрузок", "Переработана работа с загрузками файлов в браузере."],
+  ["plus", "Стабильнее загрузки", "Исправлены пауза, продолжение, повторные попытки и загрузки файлов с одинаковыми именами."],
+  ["shield", "Безопаснее загрузки", "Улучшена обработка одноразовых ссылок и загрузок после авторизации."],
 ];
 
 export function WhatsNew() {
