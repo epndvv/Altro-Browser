@@ -123,6 +123,12 @@ pub fn run() {
             #[cfg(windows)]
             page_tools::page_find,
             #[cfg(windows)]
+            page_tools::clear_site_cache,
+            #[cfg(windows)]
+            page_tools::browser_fullscreen,
+            #[cfg(windows)]
+            page_tools::page_action,
+            #[cfg(windows)]
             page_tools::page_dock,
             #[cfg(windows)]
             page_tools::inspect_page,

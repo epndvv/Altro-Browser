@@ -1,0 +1,9 @@
+! Altro local rules. No scriptlets. Leave player, media, account and consent requests alone.
+||youtube.com/api/stats/ads^$xmlhttprequest,ping,image,domain=www.youtube.com|m.youtube.com
+www.youtube.com,m.youtube.com##ytd-ad-slot-renderer
+www.youtube.com,m.youtube.com##ytd-in-feed-ad-layout-renderer
+www.youtube.com,m.youtube.com##ytd-promoted-sparkles-web-renderer
+www.youtube.com,m.youtube.com##ytd-promoted-video-renderer
+www.youtube.com,m.youtube.com##ytd-display-ad-renderer
+www.youtube.com,m.youtube.com##ytm-promoted-sparkles-web-renderer
+www.youtube.com,m.youtube.com##ytm-ad-slot-renderer

@@ -1,5 +1,7 @@
 import { lazy, Suspense } from "preact/compat";
-import { computed } from "@preact/signals";
+import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { computed, signal } from "@preact/signals";
 import { listen } from "@tauri-apps/api/event";
 import { Welcome, sources, showImport } from "../components/Welcome";
 import { useEffect } from "preact/hooks";
@@ -38,6 +40,7 @@ import {
   downloadsOpen,
   shieldOpen,
   menuOpen,
+  moveTab, navigate, tabs,
   navBack,
   navForward,
   navReload,
@@ -69,7 +72,14 @@ function isTyping(target: EventTarget | null): boolean {
   );
 }
 
+const browserFullscreen = signal(false);
+async function setFullscreen(enabled: boolean) {
+  browserFullscreen.value = await invoke<boolean>("browser_fullscreen", { enabled });
+}
+
 type ShortcutAction =
+  | "hard-reload" | "fullscreen" | "print" | "save-page" | "close-window" | "home"
+  | "move-left" | "move-right" | "find-next" | "find-previous" | "clear-data" | "menu"
   | "find" | "inspector"
   | `tab-${number}` | "next-tab" | "previous-tab" | "zoom-in" | "zoom-out" | "zoom-reset"
   | "palette"
@@ -86,9 +96,27 @@ type ShortcutAction =
   | "forward"
   | "escape";
 
+const controlKeys: Record<string, ShortcutAction> = {
+  KeyK:"palette", KeyT:"new-tab", KeyW:"close-tab", F4:"close-tab", KeyL:"omnibox", KeyE:"omnibox",
+  KeyR:"reload", F5:"hard-reload", KeyD:"bookmark", KeyH:"history", KeyJ:"downloads", KeyP:"print",
+  KeyS:"save-page", KeyF:"find", KeyG:"find-next", PageUp:"previous-tab", PageDown:"next-tab",
+};
+const shiftedKeys: Record<string, ShortcutAction> = {
+  KeyT:"reopen-tab", KeyN:"new-private-tab", KeyP:"new-private-tab", KeyW:"close-window",
+  KeyR:"hard-reload", KeyG:"find-previous", KeyI:"inspector", KeyJ:"inspector", KeyC:"inspector",
+  Delete:"clear-data", PageUp:"move-left", PageDown:"move-right",
+};
+const altKeys: Record<string, ShortcutAction> = {
+  ArrowLeft:"back", ArrowRight:"forward", Home:"home", KeyD:"omnibox", KeyF:"menu", KeyE:"menu",
+};
+
 /** Одно место для хоткеев: клавиатура хрома и события из вкладок. */
 function runShortcut(action: ShortcutAction, fromPage = false): void {
-  if (sources.value) return;
+  if (sources.value || passwordDialog.value) return;
+  if (browserFullscreen.value && ["omnibox","find","find-next","find-previous","menu","inspector","new-tab","new-private-tab"].includes(action)) {
+    void setFullscreen(false).then(() => requestAnimationFrame(() => runShortcut(action, fromPage)));
+    return;
+  }
   if (whatsNewOpen.value) {
     if (action === "escape") whatsNewOpen.value = false;
     return;
@@ -111,6 +139,55 @@ function runShortcut(action: ShortcutAction, fromPage = false): void {
     return;
   }
   switch (action) {
+    case "fullscreen":
+      if (isDesktop) {
+        menuOpen.value = paletteOpen.value = downloadsOpen.value = false;
+        tabMenu.value = null;
+        if (findTab.value) closeFind();
+        inspectorTab.value = null;
+        document.querySelector<HTMLInputElement>("#omnibox")?.blur();
+        void setFullscreen(!browserFullscreen.value).then(() => ipc.uiFocusTab());
+      }
+      break;
+    case "hard-reload":
+    case "print":
+    case "save-page": {
+      const tab = activeTab.value;
+      if (!tab || tab.url.startsWith("altro://")) return;
+      if (action === "hard-reload" && (tab.loadError || !isDesktop)) void navReload();
+      else if (isDesktop) void invoke("page_action", {id: tab.id, action}).catch(error =>
+        console.error("Не удалось выполнить действие со страницей", error));
+      break;
+    }
+    case "home":
+      void navigate("altro://newtab");
+      break;
+    case "close-window":
+      if (isDesktop) void getCurrentWindow().close();
+      break;
+    case "menu":
+      menuOpen.value = !menuOpen.value;
+      break;
+    case "clear-data":
+      void openInNewTab("altro://settings").then(() => {
+        const focus = () => document.querySelector<HTMLButtonElement>("#clear-site-cache")?.focus();
+        if (document.querySelector("#clear-site-cache")) focus();
+        else window.addEventListener("altro:settings-ready", focus, {once:true});
+      });
+      break;
+    case "move-left":
+    case "move-right": {
+      const tab = activeTab.value;
+      const index = tabs.value.findIndex(t => t.id === tab?.id) + (action === "move-left" ? -1 : 1);
+      if (tab && tabs.value[index]?.pinned === tab.pinned) void moveTab(tab.id, index);
+      break;
+    }
+    case "find-next":
+    case "find-previous":
+      if (findTab.value && findTab.value === activeTabId.value) {
+        window.dispatchEvent(new CustomEvent("altro:find-move", {detail: action === "find-next" ? 1 : -1}));
+      } else runShortcut("find");
+      break;
     case "find":
     case "inspector": {
       const tab = activeTab.value;
@@ -145,6 +222,7 @@ function runShortcut(action: ShortcutAction, fromPage = false): void {
     }
     case "omnibox":
       focusOmnibox();
+      document.querySelector<HTMLInputElement>("#omnibox")?.select();
       break;
     case "reload":
       void navReload();
@@ -230,34 +308,28 @@ export function App() {
       // event.key меняется с раскладкой, а event.code — нет.
       const code = event.code;
       const key = event.key.toLowerCase();
-      const pressed = (physical: string, letter: string) =>
-        code === physical || key === letter;
-      if (event.isComposing || event.getModifierState("AltGraph")) return;
-      const mod = !event.altKey && (event.ctrlKey || event.metaKey);
-
+      if (event.defaultPrevented || event.isComposing || event.getModifierState("AltGraph") ||
+          event.metaKey || (event.ctrlKey && event.altKey)) return;
+      const physical = code || (key.length === 1 ? "Key" + key.toUpperCase() : event.key);
+      const shift = event.shiftKey;
       let action: ShortcutAction | undefined;
-      if (mod && key === "tab") action = event.shiftKey ? "previous-tab" : "next-tab";
-      else if (mod && !event.shiftKey && /^Digit[1-9]$/.test(code)) action = `tab-${Number(code.slice(-1))}`;
-      else if (mod && (key === "+" || key === "=")) action = "zoom-in";
-      else if (mod && key === "-") action = "zoom-out";
-      else if (mod && key === "0") action = "zoom-reset";
-      else if (mod && pressed("KeyK", "k")) action = "palette";
-      else if (mod && event.shiftKey && pressed("KeyT", "t")) action = "reopen-tab";
-      else if (mod && event.shiftKey && pressed("KeyN", "n")) action = "new-private-tab";
-      else if (mod && pressed("KeyT", "t")) action = "new-tab";
-      else if (mod && pressed("KeyW", "w")) action = "close-tab";
-      else if (mod && pressed("KeyL", "l")) action = "omnibox";
-      else if (mod && pressed("KeyR", "r")) action = "reload";
-      else if (mod && pressed("KeyD", "d")) action = "bookmark";
-      else if (mod && pressed("KeyH", "h")) action = "history";
-      else if (mod && pressed("KeyJ", "j")) action = "downloads";
-      else if (event.altKey && event.key === "ArrowLeft") action = "back";
-      else if (event.altKey && event.key === "ArrowRight") action = "forward";
-      else if ((code === "Slash" || key === "/") && !isTyping(event.target))
-        action = "omnibox";
-      else if (event.key === "Escape" && !event.defaultPrevented) {
-        runShortcut("escape");
-        return;
+      if (event.ctrlKey) {
+        if (key === "tab") action = shift ? "previous-tab" : "next-tab";
+        else if (!shift && /^Digit[1-9]$/.test(code)) action = `tab-${Number(code.slice(-1))}`;
+        else if (key === "+" || key === "=") action = "zoom-in";
+        else if (!shift && key === "-") action = "zoom-out";
+        else if (!shift && key === "0") action = "zoom-reset";
+        else action = (shift ? shiftedKeys : controlKeys)[physical];
+      } else if (event.altKey && !shift) {
+        action = altKeys[physical];
+      } else if (!event.altKey) {
+        if (physical === "F5") action = shift ? "hard-reload" : "reload";
+        else if (physical === "F3") action = shift ? "find-previous" : "find-next";
+        else if (!shift && physical === "F6") action = "omnibox";
+        else if (!shift && physical === "F11") action = "fullscreen";
+        else if (!shift && physical === "F12") action = "inspector";
+        else if (!shift && (code === "Slash" || key === "/") && !isTyping(event.target)) action = "omnibox";
+        else if (event.key === "Escape") { runShortcut("escape"); return; }
       }
 
       if (action) {
@@ -343,7 +415,7 @@ export function App() {
 
   return (
     <div class="app">
-      <header class="chrome">
+      <header class="chrome" style={browserFullscreen.value ? { display: "none" } : undefined}>
         <div
           class="tabbar"
           onDblClick={(event) => {

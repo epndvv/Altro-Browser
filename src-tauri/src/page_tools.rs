@@ -17,6 +17,81 @@ fn check_chrome(caller: &Webview) -> AppResult<()> {
     Ok(())
 }
 
+// Settings and normal tabs share the default profile, even with no site open.
+#[tauri::command]
+pub async fn clear_site_cache(webview: Webview) -> AppResult<()> {
+    check_chrome(&webview)?;
+    let (tx, mut rx) = tauri::async_runtime::channel(1);
+    webview.with_webview(move |platform| unsafe {
+        let start = || -> Result<()> {
+            let core = platform.controller().CoreWebView2()?.cast::<ICoreWebView2_13>()?;
+            let profile = core.Profile()?.cast::<ICoreWebView2Profile2>()?;
+            let reply = tx.clone();
+            let done = ClearBrowsingDataCompletedHandler::create(Box::new(move |result| {
+                let _ = reply.try_send(result);
+                Ok(())
+            }));
+            profile.ClearBrowsingData(COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE, &done)
+        };
+        if let Err(error) = start() {
+            let _ = tx.try_send(Err(error));
+        }
+    })?;
+    rx.recv().await
+        .ok_or_else(|| AppError::new("WebView2 не подтвердил очистку кэша"))?
+        .map_err(|error| AppError::new(format!("WebView2: {error}")))
+}
+
+#[tauri::command]
+pub async fn browser_fullscreen(webview: Webview, state: State<'_, AppState>, enabled: bool) -> AppResult<bool> {
+    check_chrome(&webview)?;
+    state.browser_fullscreen(enabled)
+}
+
+#[tauri::command]
+pub async fn page_action(webview: Webview, state: State<'_, AppState>, id: String, action: String) -> AppResult<()> {
+    let view = target(&webview, &state, &id, false)?;
+    let (tx, mut rx) = tauri::async_runtime::channel(1);
+    view.with_webview(move |platform| unsafe {
+        let run = || -> Result<()> {
+            let core = platform.controller().CoreWebView2()?;
+            let reply = tx.clone();
+            match action.as_str() {
+                "hard-reload" => {
+                    // This request alone bypasses the HTTP cache. Never disable it globally.
+                    let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |hr, _| {
+                        let _ = reply.try_send(hr);
+                        Ok(())
+                    }));
+                    core.CallDevToolsProtocolMethod(&HSTRING::from("Page.reload"),
+                        &HSTRING::from(r#"{"ignoreCache":true}"#), &done)
+                }
+                "print" => {
+                    core.cast::<ICoreWebView2_16>()?.ShowPrintUI(COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER)?;
+                    let _ = reply.try_send(Ok(()));
+                    Ok(())
+                }
+                "save-page" => {
+                    let done = ShowSaveAsUICompletedHandler::create(Box::new(move |hr, result| {
+                        let _ = reply.try_send(hr.and_then(|_| match result {
+                            COREWEBVIEW2_SAVE_AS_UI_RESULT_SUCCESS | COREWEBVIEW2_SAVE_AS_UI_RESULT_CANCELLED => Ok(()),
+                            _ => Err(windows::core::Error::from(windows::Win32::Foundation::E_FAIL)),
+                        }));
+                        Ok(())
+                    }));
+                    core.cast::<ICoreWebView2_25>()?.ShowSaveAsUI(&done)
+                }
+                _ => Err(windows::core::Error::from(windows::Win32::Foundation::E_INVALIDARG)),
+            }
+        };
+        if let Err(error) = run() {
+            let _ = tx.try_send(Err(error));
+        }
+    })?;
+    rx.recv().await.ok_or_else(|| AppError::new("Вкладка закрыта"))?
+        .map_err(|error| AppError::new(format!("WebView2: {error}")))
+}
+
 fn target(caller: &Webview, state: &AppState, id: &str, cleanup: bool) -> AppResult<Webview> {
     check_chrome(caller)?;
     let view = if cleanup && id.starts_with("tab-") {

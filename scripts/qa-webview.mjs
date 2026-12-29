@@ -73,7 +73,7 @@ const mode = process.argv[2];
 try {
   // Fresh QA profiles see the import dialog. Skip it before exercising
   // shortcuts or the shield, without selecting or reading a browser profile.
-  if (['shield', 'page', 'fixture'].includes(mode)) {
+  if (['shield', 'page', 'fixture', 'fullscreen', 'cache'].includes(mode)) {
     const pending = await run("window.__TAURI_INTERNALS__.invoke('import_sources',{first:true}).then(value=>value!==null)");
     if (pending) {
       await until(() => run("!!document.querySelector('dialog.welcome[open]')"));
@@ -150,6 +150,104 @@ try {
       await invoke('tab_select',{id});
       console.log('PASS Shield global settings and private exception isolation');
     } finally { page.close(); }
+  } else if (mode === 'cache') {
+    const url = 'http://altro-qa.test:38943/page?cache';
+    await submitAddress(url);
+    const p = await connect(await until(async () => (await targets()).find(t => t.url === url)));
+    const click = async expression => {
+      const point = await until(() => run(`(() => {
+        const el = ${expression};
+        if (!el || el.disabled) return;
+        el.scrollIntoView({block:'center'});
+        const r = el.getBoundingClientRect();
+        const x = r.x+r.width/2, y = r.y+r.height/2;
+        if (el.contains(document.elementFromPoint(x,y))) return {x,y};
+      })()`));
+      for (const type of ['mousePressed','mouseReleased']) {
+        await c.send('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1});
+      }
+    };
+    try {
+      await until(() => p.evaluate("document.readyState==='complete' && !!document.querySelector('#link')"));
+      const read = () => p.evaluate("fetch('/cached.css').then(r=>r.text())");
+      const first = await read();
+      assert.match(first, /^\/\* request \d+ \*\/$/);
+      assert.equal(await read(), first);
+      await p.evaluate("localStorage.setItem('keep','yes'); document.cookie='keep=yes; path=/'");
+      await until(async () => (await snapshot()).history.some(h => h.url === url));
+      await click('document.querySelector(\'button[aria-label="Меню"]\')');
+      await click('[...document.querySelectorAll(".menu-item")].find(el=>el.textContent.includes("Настройки"))');
+      await click('[...document.querySelectorAll(".settings-row button")].find(el=>el.textContent==="Очистить кэш")');
+      const result = await until(() => run(`[...document.querySelectorAll('.settings-row')]
+        .find(el=>el.textContent.includes('Кэш сайтов'))?.querySelector('[role=status]')?.textContent`));
+      assert.equal(result,'Кэш сайтов очищен.');
+      const next = await read();
+      assert.match(next, /^\/\* request \d+ \*\/$/);
+      assert.notEqual(next, first);
+      assert.equal(await read(), next);
+      assert.equal(await p.evaluate("document.cookie.includes('keep=yes') && localStorage.getItem('keep')==='yes'"),true);
+      assert.ok((await snapshot()).history.some(h => h.url === url));
+      console.log('PASS Settings cleared cached CSS and retained cookies, local storage and history', first, next);
+    } finally { p.close(); }
+  } else if (mode === 'fullscreen') {
+    const invoke = (name, args) => run(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(name)},${JSON.stringify(args)})`);
+    const input = 'http://altro-qa.test:38943/page?fullscreen';
+    const other = (await snapshot()).activeTabId;
+    const {activeTabId:id} = await invoke('tab_new', {input});
+    const p = await connect(await until(async () => (await targets()).find(t => t.url === input)));
+    const viewport = `({width:innerWidth,height:innerHeight,visible:document.visibilityState==='visible'})`;
+    const windowFullscreen = () => invoke('plugin:window|is_fullscreen', {label:'main'});
+    const chromeRestored = async () => !(await windowFullscreen()) && await run(
+      `document.visibilityState==='visible' && !!document.querySelector('#omnibox') && !!document.querySelector('.tab')`,
+    );
+    const dock = width => invoke('page_dock', {id, width});
+    const normal = width => until(async () => {
+      const chrome = await run(viewport);
+      const page = await p.evaluate(viewport);
+      return chrome.visible && page.visible && !(await windowFullscreen())
+        && Math.abs(chrome.height - page.height - 84) <= 1
+        && Math.abs(chrome.width - page.width - width) <= 1;
+    });
+    const enter = async () => {
+      const {exceptionDetails} = await p.send('Runtime.evaluate', {
+        expression:'document.querySelector("#fullscreen-test").requestFullscreen()',
+        userGesture:true, awaitPromise:true,
+      });
+      assert.equal(exceptionDetails, undefined);
+      await until(async () => {
+        const chrome = await run(viewport);
+        const page = await p.evaluate(viewport);
+        return !chrome.visible && page.visible && await windowFullscreen()
+          && Math.abs(page.width - chrome.width) <= 1
+          && Math.abs(page.height - chrome.height) <= 1;
+      });
+    };
+    try {
+      // CDP may advertise the target URL while the initial about:blank is still complete.
+      await until(() => p.evaluate(`location.href === ${JSON.stringify(input)}
+        && document.readyState === 'complete' && !!document.querySelector('#link')`));
+      await dock(280);
+      await normal(280);
+      await p.evaluate(`document.body.insertAdjacentHTML('beforeend', '<video id="fullscreen-test"></video>')`);
+      await enter();
+      await p.evaluate('document.exitFullscreen()');
+      await normal(280);
+      console.log('PASS fullscreen video fills the window and restores chrome and the inspector dock');
+
+      await enter();
+      await invoke('tab_select', {id:other});
+      await until(chromeRestored);
+      await invoke('tab_select', {id});
+      await normal(280);
+      assert.equal(await p.evaluate('document.fullscreenElement === null'), true);
+      console.log('PASS switching tabs exits fullscreen and restores the original tab layout');
+
+      await enter();
+      await invoke('tab_close', {id});
+      await until(chromeRestored);
+      assert.equal((await snapshot()).activeTabId, other);
+      console.log('PASS closing the fullscreen tab restores chrome');
+    } finally { p.close(); }
   } else if (mode === 'install') {
     await until(() => run(`!!document.querySelector('.update-notice-action')`), 60000);
     await run(`document.querySelector('.update-notice-action').click()`);

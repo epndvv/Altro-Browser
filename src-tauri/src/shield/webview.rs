@@ -224,6 +224,27 @@ unsafe fn hide(
 
 unsafe fn cosmetics(core: &ICoreWebView2, shield: Shield, page: Arc<Mutex<Page>>) -> Result<()> {
     let mut token = 0;
+    let early_page = page.clone();
+    let early_shield = shield.clone();
+    core.add_ContentLoading(
+        &ContentLoadingEventHandler::create(Box::new(move |core, _| {
+            let Some(core) = core else { return Ok(()) };
+            {
+                let page = early_page.lock().unwrap();
+                if !matches!(page.host.as_str(), "www.youtube.com" | "m.youtube.com") {
+                    return Ok(());
+                }
+                let prefs = early_shield.0.settings.read().unwrap();
+                if !prefs.ads || !page.enabled(&prefs) {
+                    return Ok(());
+                }
+            }
+            // The local script rechecks the committed origin and top frame.
+            let code = CoTaskMemPWSTR::from(include_str!("youtube.js"));
+            core.ExecuteScript(*code.as_ref().as_pcwstr(), None)
+        })),
+        &mut token,
+    )?;
     let state = Rc::new(RefCell::new(CosmeticPage::default()));
     let dom_state = state.clone();
     let dom_page = page.clone();

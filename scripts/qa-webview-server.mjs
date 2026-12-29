@@ -5,6 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 const root = process.argv[2];
 if (!root || !/^altro-qa-/.test(path.basename(root))) throw Error('Expected isolated QA directory');
+const httpPort = Number(process.argv.slice(3).find(arg => arg.startsWith('--http-port='))?.split('=')[1] ?? 38943);
+if (!Number.isInteger(httpPort) || httpPort < 1 || httpPort > 65535) throw Error('Invalid QA HTTP port');
 if (!process.argv.includes('--http-only')) https.createServer({cert:fs.readFileSync(path.join(root,'tls.pem')),key:fs.readFileSync(path.join(root,'tls.key'))}, (req,res) => {
   if (req.url === '/interrupted') {
     res.writeHead(200, {'Content-Length':65536});
@@ -25,7 +27,41 @@ if (!process.argv.includes('--http-only')) https.createServer({cert:fs.readFileS
 }).listen(38941,'127.0.0.1');
 let slowStatus = 'idle';
 let shieldHits = {};
+let cacheHits = 0;
+const hotkeyTests = new Map(['primary', 'secondary', 'other'].map(name => [
+  name, {marker:'A', documents:0, resources:[]},
+]));
 http.createServer((req,res) => {
+  const hotkeyPath = /^\/hotkeys\/(primary|secondary|other)(?:\/(marker|log)|([.]js))?$/.exec(req.url);
+  if (hotkeyPath) {
+    const [, name, action, script] = hotkeyPath;
+    const test = hotkeyTests.get(name);
+    if (action === 'marker' && req.method === 'POST') {
+      test.marker = 'B';
+      res.writeHead(204).end();
+    } else if (action === 'log' && req.method === 'GET') {
+      res.writeHead(200, {'Content-Type':'application/json', 'Cache-Control':'no-store'});
+      res.end(JSON.stringify(test));
+    } else if (script && req.method === 'GET') {
+      test.resources.push({marker:test.marker, cacheControl:req.headers['cache-control'] ?? null});
+      res.writeHead(200, {'Content-Type':'text/javascript', 'Cache-Control':'public, max-age=3600'});
+      res.end(`window.marker = ${JSON.stringify(test.marker)};`);
+    } else if (!action && req.method === 'GET') {
+      test.documents++;
+      res.writeHead(200, {'Content-Type':'text/html; charset=utf-8', 'Cache-Control':'no-store'});
+      res.end(`<!doctype html><title>Altro keyboard QA ${name}</title>
+        <input id="typing" aria-label="Test input" style="width:95%;height:130px">
+        <p>Click this page to test shortcuts.</p><script src="/hotkeys/${name}.js"></script>`);
+    } else {
+      res.writeHead(405).end();
+    }
+    return;
+  }
+  if (req.url === '/cached.css') {
+    res.writeHead(200, {'Content-Type':'text/css', 'Cache-Control':'public, max-age=3600'});
+    res.end('/* request ' + (++cacheHits) + ' */');
+    return;
+  }
   if (req.url === '/shield-hits') {
     res.writeHead(200, {'Content-Type':'application/json', 'Cache-Control':'no-store'});
     res.end(JSON.stringify(shieldHits));
@@ -89,4 +125,4 @@ http.createServer((req,res) => {
   if (req.url === '/download') { res.writeHead(200,{'Content-Disposition':'attachment; filename="altro-qa.txt"'}).end('Altro QA'); return; }
   res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Set-Cookie':'qa=1; SameSite=Lax'});
   res.end(`<title>Altro QA</title><script>localStorage.setItem('qa','1')</script><a id="link" href="/other">Background link</a> <a id="popup" target="_blank" href="/popup">Foreground link</a><img src="/missing">`);
-}).listen(38943,'127.0.0.1');
+}).listen(httpPort,'127.0.0.1');

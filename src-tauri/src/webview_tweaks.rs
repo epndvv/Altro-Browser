@@ -12,6 +12,8 @@ pub enum DownloadAction {
 use std::{cell::RefCell, collections::HashMap};
 #[cfg(windows)]
 use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2DownloadOperation;
+#[cfg(windows)]
+use windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY;
 
 // Ссылки COM создаются и освобождаются только в UI-потоке WebView2.
 #[cfg(windows)]
@@ -125,6 +127,33 @@ pub fn disable_browser_accelerators(webview: &tauri::Webview<tauri::Wry>) {
 
 #[cfg(not(windows))]
 pub fn disable_browser_accelerators(_webview: &tauri::Webview<tauri::Wry>) {}
+
+#[cfg(windows)]
+pub fn track_fullscreen(webview: &tauri::Webview<tauri::Wry>, state: crate::state::AppState) {
+    use webview2_com::ContainsFullScreenElementChangedEventHandler;
+
+    let id = webview.label().to_owned();
+    let _ = webview.with_webview(move |platform| unsafe {
+        let Ok(core) = platform.controller().CoreWebView2() else { return };
+        let handler = ContainsFullScreenElementChangedEventHandler::create(Box::new(move |sender, _| {
+            let Some(sender) = sender else { return Ok(()) };
+            let mut fullscreen = Default::default();
+            sender.ContainsFullScreenElement(&mut fullscreen)?;
+            // Tauri handles the native window. Altro owns the child WebView layout.
+            if let Err(error) = state.set_tab_fullscreen(&id, fullscreen.as_bool()) {
+                eprintln!("altro: fullscreen layout failed: {error}");
+            }
+            Ok(())
+        }));
+        let mut token = 0;
+        if let Err(error) = core.add_ContainsFullScreenElementChanged(&handler, &mut token) {
+            eprintln!("altro: fullscreen event registration failed: {error}");
+        }
+    });
+}
+
+#[cfg(not(windows))]
+pub fn track_fullscreen(_webview: &tauri::Webview<tauri::Wry>, _state: crate::state::AppState) {}
 
 /// Выключает стандартное меню WebView2 и ставит лёгкое нативное меню Altro.
 /// Меню создаётся через Win32 popup: без HTML overlay и без IPC в страницы.
@@ -304,6 +333,186 @@ pub fn go_back(_webview: &tauri::Webview<tauri::Wry>) {}
 #[cfg(not(windows))]
 pub fn go_forward(_webview: &tauri::Webview<tauri::Wry>) {}
 
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AcceleratorModifiers {
+    Plain,
+    Ctrl,
+    CtrlShift,
+    Alt,
+    Shift,
+}
+
+#[cfg(windows)]
+impl AcceleratorModifiers {
+    fn from_key_state(ctrl: bool, alt: bool, shift: bool, win: bool) -> Option<Self> {
+        // Windows reports AltGr as Ctrl+Alt. Leave those and Win combinations alone.
+        match (ctrl, alt, shift, win) {
+            (false, false, false, false) => Some(Self::Plain),
+            (true, false, false, false) => Some(Self::Ctrl),
+            (true, false, true, false) => Some(Self::CtrlShift),
+            (false, true, false, false) => Some(Self::Alt),
+            (false, false, true, false) => Some(Self::Shift),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(windows)]
+fn accelerator_action(
+    chrome: bool,
+    key: VIRTUAL_KEY,
+    modifiers: AcceleratorModifiers,
+) -> Option<&'static str> {
+    use AcceleratorModifiers::*;
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+
+    match (modifiers, key) {
+        (Ctrl, VK_F) => Some("find"),
+        (Plain, VK_F12) => Some("inspector"),
+        (Ctrl, VK_TAB | VK_NEXT) => Some("next-tab"),
+        (CtrlShift, VK_TAB) | (Ctrl, VK_PRIOR) => Some("previous-tab"),
+        (CtrlShift, VK_PRIOR) => Some("move-left"),
+        (CtrlShift, VK_NEXT) => Some("move-right"),
+        (Ctrl, VK_F4) => Some("close-tab"),
+        (Plain, VK_F5) => Some("reload"),
+        (Ctrl | Shift, VK_F5) => Some("hard-reload"),
+        (Plain, VK_F6) => Some("omnibox"),
+        (Plain, VK_F11) => Some("fullscreen"),
+        // Chrome uses DOM keydown for the rest. Content WebViews have no IPC.
+        _ if chrome => None,
+        (Ctrl, VK_0 | VK_NUMPAD0) => Some("zoom-reset"),
+        (Ctrl | CtrlShift, VK_OEM_PLUS | VK_ADD) => Some("zoom-in"),
+        (Ctrl, VK_OEM_MINUS | VK_SUBTRACT) => Some("zoom-out"),
+        (Ctrl, digit) if (VK_1.0..=VK_9.0).contains(&digit.0) => {
+            const TABS: [&str; 9] = [
+                "tab-1", "tab-2", "tab-3", "tab-4", "tab-5", "tab-6", "tab-7", "tab-8", "tab-9",
+            ];
+            Some(TABS[usize::from(digit.0 - VK_1.0)])
+        }
+        (CtrlShift, VK_N | VK_P) => Some("new-private-tab"),
+        (Ctrl, VK_K) => Some("palette"),
+        (Ctrl, VK_T) => Some("new-tab"),
+        (CtrlShift, VK_T) => Some("reopen-tab"),
+        (Ctrl, VK_W) => Some("close-tab"),
+        (CtrlShift, VK_W) => Some("close-window"),
+        (Ctrl, VK_L | VK_E) | (Alt, VK_D) => Some("omnibox"),
+        (Ctrl, VK_R) => Some("reload"),
+        (CtrlShift, VK_R) => Some("hard-reload"),
+        (Ctrl, VK_D) => Some("bookmark"),
+        (Ctrl, VK_H) => Some("history"),
+        (Ctrl, VK_J) => Some("downloads"),
+        (Ctrl, VK_P) => Some("print"),
+        (Ctrl, VK_S) => Some("save-page"),
+        (CtrlShift, VK_I | VK_J | VK_C) => Some("inspector"),
+        (Plain, VK_F3) | (Ctrl, VK_G) => Some("find-next"),
+        (Shift, VK_F3) | (CtrlShift, VK_G) => Some("find-previous"),
+        (CtrlShift, VK_DELETE) => Some("clear-data"),
+        (Alt, VK_F | VK_E) => Some("menu"),
+        (Alt, VK_LEFT) => Some("back"),
+        (Alt, VK_RIGHT) => Some("forward"),
+        (Alt, VK_HOME) => Some("home"),
+        (Plain, VK_ESCAPE) => Some("escape"),
+        _ => None,
+    }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn native_shortcuts_route_each_combination_to_one_handler() {
+    use AcceleratorModifiers::*;
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+
+    for (key, modifiers, action) in [
+        (VK_F, Ctrl, "find"),
+        (VK_F12, Plain, "inspector"),
+        (VK_F5, Plain, "reload"),
+        (VK_F5, Shift, "hard-reload"),
+        (VK_F5, Ctrl, "hard-reload"),
+        (VK_TAB, Ctrl, "next-tab"),
+        (VK_TAB, CtrlShift, "previous-tab"),
+        (VK_PRIOR, Ctrl, "previous-tab"),
+        (VK_NEXT, Ctrl, "next-tab"),
+        (VK_PRIOR, CtrlShift, "move-left"),
+        (VK_NEXT, CtrlShift, "move-right"),
+        (VK_F4, Ctrl, "close-tab"),
+        (VK_F6, Plain, "omnibox"),
+        (VK_F11, Plain, "fullscreen"),
+    ] {
+        assert_eq!(accelerator_action(true, key, modifiers), Some(action));
+        assert_eq!(accelerator_action(false, key, modifiers), Some(action));
+    }
+
+    for (key, modifiers, action) in [
+        (VK_R, Ctrl, "reload"),
+        (VK_R, CtrlShift, "hard-reload"),
+        (VK_E, Ctrl, "omnibox"),
+        (VK_D, Alt, "omnibox"),
+        (VK_HOME, Alt, "home"),
+        (VK_W, Ctrl, "close-tab"),
+        (VK_W, CtrlShift, "close-window"),
+        (VK_T, Ctrl, "new-tab"),
+        (VK_T, CtrlShift, "reopen-tab"),
+        (VK_N, CtrlShift, "new-private-tab"),
+        (VK_P, CtrlShift, "new-private-tab"),
+        (VK_P, Ctrl, "print"),
+        (VK_S, Ctrl, "save-page"),
+        (VK_J, Ctrl, "downloads"),
+        (VK_C, CtrlShift, "inspector"),
+        (VK_I, CtrlShift, "inspector"),
+        (VK_J, CtrlShift, "inspector"),
+        (VK_F3, Plain, "find-next"),
+        (VK_G, Ctrl, "find-next"),
+        (VK_F3, Shift, "find-previous"),
+        (VK_G, CtrlShift, "find-previous"),
+        (VK_DELETE, CtrlShift, "clear-data"),
+        (VK_E, Alt, "menu"),
+        (VK_F, Alt, "menu"),
+        (VK_1, Ctrl, "tab-1"),
+        (VK_9, Ctrl, "tab-9"),
+        (VK_OEM_PLUS, CtrlShift, "zoom-in"),
+        (VK_NUMPAD0, Ctrl, "zoom-reset"),
+        (VK_ESCAPE, Plain, "escape"),
+    ] {
+        assert_eq!(accelerator_action(false, key, modifiers), Some(action));
+        assert_eq!(accelerator_action(true, key, modifiers), None);
+    }
+
+    for (key, modifiers) in [
+        (VK_F4, Alt),
+        (VK_F, Plain),
+        (VK_F, CtrlShift),
+        (VK_F11, Shift),
+        (VK_F12, Ctrl),
+        (VK_N, Ctrl),
+        (VK_C, Ctrl),
+        (VK_V, Ctrl),
+        (VK_DELETE, Ctrl),
+        (VK_OEM_2, Plain),
+        (VK_TAB, Plain),
+        (VK_TAB, Shift),
+    ] {
+        assert_eq!(accelerator_action(false, key, modifiers), None);
+        assert_eq!(accelerator_action(true, key, modifiers), None);
+    }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn unsupported_native_modifiers_are_left_to_windows_and_text_input() {
+    use AcceleratorModifiers as Modifiers;
+
+    assert_eq!(Modifiers::from_key_state(true, true, false, false), None);
+    assert_eq!(Modifiers::from_key_state(true, true, true, false), None);
+    assert_eq!(Modifiers::from_key_state(false, true, true, false), None);
+    assert_eq!(Modifiers::from_key_state(true, false, false, true), None);
+    assert_eq!(Modifiers::from_key_state(false, false, false, true), None);
+    assert_eq!(
+        Modifiers::from_key_state(true, false, true, false),
+        Some(Modifiers::CtrlShift)
+    );
+}
+
 /// Пробрасывает горячие клавиши из вкладки в хром: у контентных WebView нет IPC,
 /// поэтому действие приходит событием, а хром выполняет его так же, как keydown.
 #[cfg(windows)]
@@ -319,17 +528,11 @@ pub fn track_accelerators(
             COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
         },
     };
-    use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
-
-    const VK_LEFT: u32 = 0x25;
-    const VK_RIGHT: u32 = 0x27;
-    const VK_ESCAPE: u32 = 0x1b;
-    const VK_SHIFT: i32 = 0x10;
-    const VK_CONTROL: i32 = 0x11;
-    const VK_MENU: i32 = 0x12;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    };
 
     let chrome = webview.label() == "chrome";
-    let focus_state = state.clone();
 
     let _ = webview.with_webview(move |platform: PlatformWebview| unsafe {
         let mut token = 0i64;
@@ -350,74 +553,39 @@ pub fn track_accelerators(
 
             let mut key = 0u32;
             args.VirtualKey(&mut key)?;
-            // AltGr приходит как Ctrl+Alt — это не Ctrl для горячих клавиш.
-            let alt = GetKeyState(VK_MENU) < 0;
-            let ctrl = GetKeyState(VK_CONTROL) < 0 && !alt;
-            let shift = GetKeyState(VK_SHIFT) < 0;
-
-            if let Some(tool) = crate::page_controls::PageTool::shortcut(key, ctrl, alt, shift) {
+            let Ok(key) = u16::try_from(key) else {
+                return Ok(());
+            };
+            let pressed = |key: VIRTUAL_KEY| GetKeyState(i32::from(key.0)) < 0;
+            let Some(modifiers) = AcceleratorModifiers::from_key_state(
+                pressed(VK_CONTROL),
+                pressed(VK_MENU),
+                pressed(VK_SHIFT),
+                pressed(VK_LWIN) || pressed(VK_RWIN),
+            ) else {
+                return Ok(());
+            };
+            let Some(action) = accelerator_action(chrome, VIRTUAL_KEY(key), modifiers) else {
+                return Ok(());
+            };
+            // Esc reaches the page. Other handled keys do not reach DOM keydown.
+            if action != "escape" {
                 args.SetHandled(true)?;
-                if !status.WasKeyDown.as_bool() {
-                    let action = tool.action();
-                    let _ = app.emit_to("chrome", crate::state::HOTKEY_EVENT, action);
-                    if !chrome && action == "find" {
-                        let _ = state.focus_chrome();
-                    }
-                }
+            }
+            if status.WasKeyDown.as_bool() {
                 return Ok(());
             }
-            // Остальные сочетания в интерфейсе обрабатывает App.tsx.
-            if chrome { return Ok(()); }
-
-            let action = if ctrl {
-                match key {
-                    0x09 if shift => Some("previous-tab"),
-                    0x09 => Some("next-tab"),
-                    0x31..=0x39 if !shift => Some(["tab-1","tab-2","tab-3","tab-4","tab-5","tab-6","tab-7","tab-8","tab-9"][(key - 0x31) as usize]),
-                    0x30 | 0x60 if !shift => Some("zoom-reset"),
-                    0xbb | 0x6b => Some("zoom-in"),
-                    0xbd | 0x6d if !shift => Some("zoom-out"),
-                    0x4e if shift => Some("new-private-tab"),
-                    0x4b => Some("palette"), // K
-                    // Ctrl+Shift+T восстанавливает вкладку, а не открывает новую.
-                    0x54 if shift => Some("reopen-tab"), // T
-                    0x54 => Some("new-tab"),             // T
-                    0x57 => Some("close-tab"),           // W
-                    0x4c => Some("omnibox"),             // L
-                    0x52 => Some("reload"),              // R
-                    0x44 => Some("bookmark"),            // D
-                    0x48 => Some("history"),             // H
-                    0x4a => Some("downloads"),           // J
-                    _ => None,
-                }
-            } else if alt {
-                match key {
-                    VK_LEFT => Some("back"),
-                    VK_RIGHT => Some("forward"),
-                    _ => None,
-                }
-            } else if key == VK_ESCAPE {
-                // '/' intentionally stays a normal character: only Chrome's
-                // omnibox handles it, never a page's text field.
-                Some("escape")
-            } else {
-                None
-            };
-
-            if let Some(action) = action {
-                // Esc должен дойти до страницы; хром лишь закрывает своё меню.
-                if action != "escape" {
-                    args.SetHandled(true)?;
-                }
-                if status.WasKeyDown.as_bool() { return Ok(()); }
-                if matches!(action, "palette" | "omnibox" | "new-tab" | "new-private-tab") {
-                    // Queue the DOM handoff before MoveFocus: otherwise the first
-                    // printable key can reach chrome before it clears the old URL.
-                    let _ = app.emit_to("chrome", crate::state::HOTKEY_EVENT, action);
-                    let _ = focus_state.focus_chrome();
-                } else {
-                    let _ = app.emit_to("chrome", crate::state::HOTKEY_EVENT, action);
-                }
+            // Queue the DOM handoff before MoveFocus so the requested field is ready
+            // when the user types the next character.
+            let _ = app.emit_to("chrome", crate::state::HOTKEY_EVENT, action);
+            if !chrome
+                && matches!(
+                    action,
+                    "palette" | "omnibox" | "new-tab" | "new-private-tab" | "find"
+                        | "find-next" | "find-previous"
+                )
+            {
+                let _ = state.focus_chrome();
             }
             Ok(())
         }));

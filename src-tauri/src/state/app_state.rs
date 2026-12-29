@@ -244,6 +244,8 @@ struct Data {
     private_zoom: HashMap<String, f64>,
     tabs: Vec<BrowserTab>,
     active_id: Option<String>,
+    fullscreen_view: Option<Webview>,
+    browser_fullscreen: bool,
     next_id: u64,
     history: Vec<HistoryEntry>,
     bookmarks: Vec<Bookmark>,
@@ -260,6 +262,31 @@ impl Data {
     fn records_changed(&mut self) {
         self.suggestions = None;
         self.records_revision += 1;
+    }
+
+    fn active_page(&self, id: &str) -> Option<&Webview> {
+        if self.active_id.as_deref() != Some(id) {
+            return None;
+        }
+        self.tabs.iter().find(|tab| tab.meta.id == id && tab.meta.load_error.is_none())?.webview.as_ref()
+    }
+
+    fn page_is_fullscreen(&self, id: &str) -> bool {
+        self.fullscreen_view.as_ref().is_some_and(|view| view.label() == id)
+    }
+
+    #[cfg(windows)]
+    fn update_fullscreen(&mut self, id: &str, enabled: bool) -> bool {
+        if self.page_is_fullscreen(id) == enabled {
+            return false;
+        }
+        self.fullscreen_view = if enabled {
+            let Some(view) = self.active_page(id) else { return false };
+            Some(view.clone())
+        } else {
+            None
+        };
+        true
     }
 }
 
@@ -452,6 +479,8 @@ impl Default for AppState {
                 private_zoom: HashMap::new(),
                 tabs: Vec::new(),
                 active_id: None,
+                fullscreen_view: None,
+                browser_fullscreen: false,
                 next_id: 0,
                 history: Vec::new(),
                 bookmarks: Vec::new(),
@@ -1185,6 +1214,7 @@ impl AppState {
             tab.webview.clone()
         };
         if let Some(view) = view { view.hide()?; }
+        self.leave_inactive_fullscreen()?;
         self.schedule_save();
         Ok(())
     }
@@ -1263,6 +1293,10 @@ impl AppState {
     /// Нативный фокус хрому: действия из вкладки должны сразу попадать
     /// в omnibox или поле палитры, а не оставаться в странице.
     pub fn focus_chrome(&self) -> AppResult<()> {
+        let fullscreen = lock(&self.0.data)?.fullscreen_view.take();
+        if let Some(view) = fullscreen {
+            self.leave_page_fullscreen(&view)?;
+        }
         if let Some(chrome) = lock(&self.0.chrome)?.clone() {
             chrome.set_focus()?;
         }
@@ -1285,21 +1319,22 @@ impl AppState {
     }
 
     pub(crate) fn resize_dock(&self, id: &str, width: u32) -> AppResult<()> {
-        let view = {
+        let (view, fullscreen) = {
             let mut data = lock(&self.0.data)?;
             if width > 0 && data.active_id.as_deref() != Some(id) {
                 return Ok(());
             }
+            let fullscreen = data.browser_fullscreen || data.page_is_fullscreen(id);
             let Some(tab) = data.tabs.iter_mut().find(|t| t.meta.id == id) else {
                 return Ok(());
             };
             tab.dock_width = width;
-            tab.webview.clone()
+            (tab.webview.clone(), fullscreen)
         };
         if let Some(view) = view {
             let window = self.window()?;
             let size = window.inner_size()?.to_logical(window.scale_factor()?);
-            view.set_size(page_size(size, width))?;
+            view.set_bounds(page_bounds(size, width, fullscreen))?;
         }
         Ok(())
     }
@@ -1809,11 +1844,9 @@ impl AppState {
     fn attach_content(&self, app: AppHandle, id: &str, target_url: Url, builder: WebviewBuilder<Wry>, private: bool) -> AppResult<bool> {
         let window = self.window()?;
         let size: LogicalSize<f64> = window.inner_size()?.to_logical(window.scale_factor()?);
-        let webview = window.add_child(
-            builder,
-            LogicalPosition::new(0., CHROME_H),
-            LogicalSize::new(size.width.max(1.), (size.height - CHROME_H).max(1.)),
-        )?;
+        let bounds = page_bounds(size, 0, lock(&self.0.data)?.browser_fullscreen);
+        let webview = window.add_child(builder, bounds.position, bounds.size)?;
+        webview_tweaks::track_fullscreen(&webview, self.clone());
         webview_tweaks::disable_browser_accelerators(&webview);
         webview_tweaks::configure_context_menus(&webview, Some((self.clone(), app.clone())));
         webview_tweaks::track_accelerators(&webview, app.clone(), self.clone());
@@ -2764,6 +2797,7 @@ impl AppState {
     }
 
     fn apply_visibility(&self) -> AppResult<()> {
+        self.leave_inactive_fullscreen()?;
         let items = {
             let mut data = lock(&self.0.data)?;
             let active_id = data.active_id.clone();
@@ -2937,6 +2971,71 @@ impl AppState {
         }
     }
 
+    pub(crate) fn browser_fullscreen(&self, enabled: bool) -> AppResult<bool> {
+        let window = self.window()?;
+        let video = {
+            let mut data = lock(&self.0.data)?;
+            let video = data.fullscreen_view.take();
+            data.browser_fullscreen = enabled && video.is_none();
+            video
+        };
+        if let Some(view) = video {
+            self.leave_page_fullscreen(&view)?;
+            return Ok(false);
+        }
+        window.set_fullscreen(enabled)?;
+        self.sync_bounds(&window)?;
+        Ok(enabled)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn set_tab_fullscreen(&self, id: &str, enabled: bool) -> AppResult<()> {
+        let changed = lock(&self.0.data)?.update_fullscreen(id, enabled);
+        if changed {
+            self.sync_fullscreen_layout(&self.window()?, enabled)?;
+        }
+        Ok(())
+    }
+
+    fn leave_inactive_fullscreen(&self) -> AppResult<()> {
+        let fullscreen = {
+            let mut data = lock(&self.0.data)?;
+            if data.fullscreen_view.as_ref().is_some_and(|view| data.active_page(view.label()).is_some()) {
+                return Ok(());
+            }
+            data.fullscreen_view.take()
+        };
+        if let Some(view) = fullscreen {
+            self.leave_page_fullscreen(&view)?;
+        }
+        Ok(())
+    }
+
+    fn leave_page_fullscreen(&self, view: &Webview) -> AppResult<()> {
+        let window = self.window()?;
+        // A tab can be removed before its WebView can report a fullscreen exit.
+        let browser_fullscreen = lock(&self.0.data)?.browser_fullscreen;
+        window.set_fullscreen(browser_fullscreen)?;
+        let _ = view.eval("if (document.fullscreenElement) document.exitFullscreen().catch(() => {});");
+        self.sync_fullscreen_layout(&window, false)
+    }
+
+    fn sync_fullscreen_layout(&self, window: &Window, enabled: bool) -> AppResult<()> {
+        let chrome = lock(&self.0.chrome)?.clone();
+        if !enabled && lock(&self.0.data)?.browser_fullscreen {
+            // Tauri exits native fullscreen when the video closes. Restore F11.
+            window.set_fullscreen(true)?;
+        }
+        if let Some(chrome) = chrome {
+            if enabled {
+                chrome.hide()?;
+            } else {
+                chrome.show()?;
+            }
+        }
+        self.sync_bounds(window)
+    }
+
     fn sync_bounds(&self, window: &Window) -> AppResult<()> {
         let size: LogicalSize<f64> = window.inner_size()?.to_logical(window.scale_factor()?);
         let width = size.width.max(1.);
@@ -2948,27 +3047,28 @@ impl AppState {
             })?;
         }
 
-        let webviews = lock(&self.0.data)?
-            .tabs
-            .iter()
-            .filter_map(|tab| tab.webview.clone().map(|view| (view, tab.dock_width)))
-            .collect::<Vec<_>>();
+        let webviews = {
+            let data = lock(&self.0.data)?;
+            data.tabs.iter().filter_map(|tab| {
+                let view = tab.webview.clone()?;
+                let fullscreen = data.browser_fullscreen || data.page_is_fullscreen(&tab.meta.id);
+                Some((view, tab.dock_width, fullscreen))
+            }).collect::<Vec<_>>()
+        };
 
-        for (webview, dock_width) in webviews {
-            webview.set_bounds(tauri::Rect {
-                position: LogicalPosition::new(0., CHROME_H).into(),
-                size: page_size(size, dock_width).into(),
-            })?;
+        for (webview, dock_width, fullscreen) in webviews {
+            webview.set_bounds(page_bounds(size, dock_width, fullscreen))?;
         }
         Ok(())
     }
 }
 
-fn page_size(size: LogicalSize<f64>, dock_width: u32) -> LogicalSize<f64> {
-    LogicalSize::new(
-        (size.width - f64::from(dock_width)).max(1.),
-        (size.height - CHROME_H).max(1.),
-    )
+fn page_bounds(size: LogicalSize<f64>, dock_width: u32, fullscreen: bool) -> tauri::Rect {
+    let (top, right) = if fullscreen { (0., 0.) } else { (CHROME_H, f64::from(dock_width)) };
+    tauri::Rect {
+        position: LogicalPosition::new(0., top).into(),
+        size: LogicalSize::new((size.width - right).max(1.), (size.height - top).max(1.)).into(),
+    }
 }
 
 #[cfg(test)]

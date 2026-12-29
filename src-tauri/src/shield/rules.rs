@@ -170,6 +170,7 @@ fn refresh(dir: &Path, rules: &RwLock<Rules>, bundled: [u64; 3], client: Option<
         compile([
             easy.unwrap_or_else(|| fallback(EASYLIST)),
             ru.unwrap_or_else(|| fallback(RUADLIST)),
+            include_str!("../../filters/youtube.txt").to_owned(),
         ])
     });
     let mut trackers = privacy
@@ -226,6 +227,36 @@ pub(super) fn start(dir: std::path::PathBuf, rules: Arc<RwLock<Rules>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn youtube_rules_are_scoped_and_leave_video_and_sign_in_alone() {
+        let rules = Rules::bundled();
+        let source = "https://www.youtube.com/watch?v=example";
+        let ad = "https://www.youtube.com/api/stats/ads?event=impression";
+        let request = Request::new(ad, source, "xmlhttprequest", "GET").unwrap();
+        assert!(rules.ads.url_cosmetic_resources(source).hide_selectors.contains("ytd-ad-slot-renderer"));
+        assert_eq!(rules.check(&request, true, false), Some(Block::Ad));
+        assert_eq!(rules.check(&request, false, false), None);
+        for (url, kind) in [
+            ("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", "xmlhttprequest"),
+            ("https://www.youtube.com/youtubei/v1/next", "xmlhttprequest"),
+            ("https://rr1.googlevideo.com/videoplayback?id=example", "media"),
+            ("https://accounts.google.com/ServiceLogin", "subdocument"),
+            ("https://www.youtube.com/s/player/example/base.js", "script"),
+        ] {
+            let req = Request::new(url, source, kind, if kind == "xmlhttprequest" { "POST" } else { "GET" }).unwrap();
+            assert_eq!(rules.check(&req, true, true), None, "{url}");
+        }
+        let local = compile([include_str!("../../filters/youtube.txt").into()]);
+        for url in [source, "https://m.youtube.com/", "https://www.youtube.com.evil.test/", "https://example.org/"] {
+            let expected = url == source || url == "https://m.youtube.com/";
+            let req = Request::new(ad, url, "xmlhttprequest", "GET").unwrap();
+            assert_eq!(local.check_network_request(&req).should_block(), expected, "{url}");
+            let css = local.url_cosmetic_resources(url).hide_selectors;
+            assert_eq!(css.contains("ytd-ad-slot-renderer"), expected, "{url}");
+            assert!(!css.contains("ytd-video-renderer"));
+        }
+    }
+
     #[test]
     fn exceptions_apply_across_enabled_lists_only() {
         let rules = Rules {

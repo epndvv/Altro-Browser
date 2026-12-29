@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { useEffect, useState } from "preact/hooks";
 import { applySnapshot, applyTheme, clearHistory, extensionNames, historyTotal, paletteOpen, searchEngine, theme } from "../../store/app";
 import { checkForUpdates, runningVersion, updatePhase, updateStatusText, whatsNewOpen } from "../../updater";
 import { Icon } from "../ui/Icon";
@@ -10,19 +11,66 @@ import { ShieldSettings } from "../Shield/Shield";
 
 const hotkeys = [
   ["Ctrl+T", "Новая вкладка"],
-  ["Ctrl+Tab / Ctrl+Shift+Tab", "Следующая / предыдущая вкладка"],
+  ["Ctrl+Shift+N / Ctrl+Shift+P", "Приватная вкладка"],
+  ["Ctrl+W / Ctrl+F4", "Закрыть незакреплённую вкладку"],
+  ["Ctrl+Shift+T", "Вернуть закрытую вкладку"],
+  ["Ctrl+Tab / Ctrl+PgDn", "Следующая вкладка"],
+  ["Ctrl+Shift+Tab / Ctrl+PgUp", "Предыдущая вкладка"],
   ["Ctrl+1…8 / Ctrl+9", "Вкладка по номеру / последняя"],
-  ["Ctrl+колесо / + / − / 0", "Масштаб страницы / сброс"],
-  ["Ctrl+W", "Закрыть вкладку"],
-  ["Ctrl+L", "Адресная строка"],
+  ["Ctrl+Shift+PgUp / PgDn", "Переместить вкладку влево / вправо"],
+  ["Ctrl+Shift+W / Alt+F4", "Закрыть окно"],
+  ["Ctrl+L / Alt+D / F6 / Ctrl+E", "Выделить адрес"],
+  ["Alt+← / Alt+→", "Назад / вперёд"],
+  ["Alt+Home", "Открыть стартовую страницу"],
+  ["F5 / Ctrl+R", "Обновить страницу"],
+  ["Ctrl+F5 / Ctrl+Shift+R / Shift+F5", "Обновить без кэша"],
+  ["Esc", "Остановить загрузку или закрыть панель"],
+  ["F11", "Полноэкранный режим"],
+  ["Ctrl+колесо / Ctrl++ / Ctrl+−", "Изменить масштаб страницы"],
+  ["Ctrl+0", "Сбросить масштаб"],
+  ["Ctrl+F", "Найти на странице"],
+  ["F3 / Ctrl+G", "Следующее совпадение"],
+  ["Shift+F3 / Ctrl+Shift+G", "Предыдущее совпадение"],
+  ["Ctrl+D", "Добавить или убрать закладку"],
+  ["Ctrl+H / Ctrl+J", "История / загрузки"],
+  ["Ctrl+P / Ctrl+S", "Печать / сохранение страницы"],
+  ["Ctrl+Shift+Delete", "Открыть настройки очистки данных"],
+  ["Alt+F / Alt+E", "Меню браузера"],
   ["Ctrl+K", "Командная палитра"],
-  ["Ctrl+D", "Закладка"],
-  ["Ctrl+H", "История"],
-  ["Ctrl+J", "Загрузки"],
-  ["Ctrl+R", "Обновить"],
-  ["Esc", "Остановить загрузку страницы"],
-  ["Alt+← / →", "Назад / вперёд"],
+  ["F12 / Ctrl+Shift+I, J или C", "Инспектор Altro"],
 ];
+
+function SiteCache() {
+  useEffect(() => { window.dispatchEvent(new Event("altro:settings-ready")); }, []);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  async function clear() {
+    if (busy) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      await invoke<void>("clear_site_cache");
+      setMessage("Кэш сайтов очищен.");
+    } catch (error) {
+      const reason = error && typeof error === "object" && "message" in error ? error.message : error;
+      setMessage(`Не удалось очистить кэш. ${String(reason)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div class="settings-row">
+      <span>
+        <strong>Кэш сайтов</strong>
+        <small>Копии страниц, стилей, изображений и других файлов. История, пароли и файлы cookie сохранятся.</small>
+        <small role="status">{message}</small>
+      </span>
+      <button id="clear-site-cache" class="secondary-btn" type="button" disabled={busy} onClick={clear}>
+        {busy ? "Очистка…" : "Очистить кэш"}
+      </button>
+    </div>
+  );
+}
 
 export function SettingsPage() {
   return (
@@ -70,6 +118,7 @@ export function SettingsPage() {
             <button type="button" class="secondary-btn" onClick={() => void showImport(false)}>Перенести</button>
           </div>}
           <BookmarkImport />
+          {isDesktop && navigator.userAgent.includes("Windows") && <SiteCache />}
           <div class="settings-row">
             <span>
               <strong>История посещений</strong>

@@ -61,6 +61,11 @@ export function FindBar({ id, url }: { id: string; url: string }) {
     if (query && matches?.total) void run(query, direction).catch(() => setError(true));
     input.current?.focus();
   };
+  useEffect(() => {
+    const handler = (event: Event) => move((event as CustomEvent<number>).detail);
+    window.addEventListener("altro:find-move", handler);
+    return () => window.removeEventListener("altro:find-move", handler);
+  }, [id, query, matches]);
   return (
     <div class="page-find" role="search" aria-label="Поиск на странице">
       <Icon name="search" size={14} />
