@@ -39,6 +39,7 @@ import {
   activeDownloadCount,
   downloadsOpen,
   shieldOpen,
+  settingsSection,
   menuOpen,
   moveTab, navigate, tabs,
   navBack,
@@ -169,6 +170,7 @@ function runShortcut(action: ShortcutAction, fromPage = false): void {
       menuOpen.value = !menuOpen.value;
       break;
     case "clear-data":
+      settingsSection.value = "data";
       void openInNewTab("altro://settings").then(() => {
         const focus = () => document.querySelector<HTMLButtonElement>("#clear-site-cache")?.focus();
         if (document.querySelector("#clear-site-cache")) focus();

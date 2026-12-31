@@ -1,8 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "preact/hooks";
-import { applySnapshot, applyTheme, clearHistory, extensionNames, historyTotal, paletteOpen, searchEngine, theme } from "../../store/app";
+import { applySnapshot, applyTheme, clearHistory, extensionNames, historyTotal, paletteOpen, searchEngine, settingsSection, theme, type SettingsSection } from "../../store/app";
 import { checkForUpdates, runningVersion, updatePhase, updateStatusText, whatsNewOpen } from "../../updater";
-import { Icon } from "../ui/Icon";
+import { Icon, type IconName } from "../ui/Icon";
 import { showImport } from "../Welcome";
 import { isDesktop, type BrowserSnapshot } from "../../ipc/bridge";
 import { BookmarkImport } from "./BookmarkImport";
@@ -72,17 +72,46 @@ function SiteCache() {
   );
 }
 
-export function SettingsPage() {
-  return (
-    <main class="internal-page">
-      <div class="internal-inner settings">
-        <div class="internal-heading">
-          <Icon name="command" size={20} />
-          <h1>Настройки</h1>
-        </div>
+const categories: { id: SettingsSection; title: string; icon: IconName; nativeOnly?: boolean }[] = [
+  { id: "appearance", title: "Внешний вид", icon: "sun" },
+  { id: "shield", title: "Защита и приватность", icon: "shield", nativeOnly: true },
+  { id: "passwords", title: "Пароли", icon: "key", nativeOnly: true },
+  { id: "data", title: "Данные браузера", icon: "folder" },
+  { id: "search", title: "Поисковая система", icon: "search" },
+  { id: "shortcuts", title: "Горячие клавиши", icon: "command" },
+  { id: "updates", title: "Обновления", icon: "reload" },
+  { id: "about", title: "О браузере", icon: "info" },
+];
 
-        <section class="settings-section">
-          <h2>Внешний вид</h2>
+export function SettingsPage() {
+  const nativeWindows = isDesktop && navigator.userAgent.includes("Windows");
+  const visible = categories.filter(item => !item.nativeOnly || nativeWindows);
+  const current = visible.find(item => item.id === settingsSection.value) ?? visible[0];
+  const choose = (id: SettingsSection) => {
+    settingsSection.value = id;
+    document.querySelector(".settings-content")?.scrollTo({ top: 0 });
+  };
+  return (
+    <main class="internal-page settings-page">
+      <div class="settings-layout">
+        <aside class="settings-sidebar">
+          <div class="settings-sidebar-title"><Icon name="settings" size={22} /> <h1>Настройки</h1></div>
+          <nav aria-label="Разделы настроек">
+            {visible.map(item => (
+              <button type="button" key={item.id} class="settings-nav-item" aria-current={current.id === item.id ? "page" : undefined}
+                onClick={() => choose(item.id)}>
+                <Icon name={item.icon} size={19} />
+                <span>{item.title}</span>
+              </button>
+            ))}
+          </nav>
+          <div class="settings-sidebar-footer">ALTRO <span>Layer</span></div>
+        </aside>
+        <div class="settings-content" aria-label={current.title}>
+          <div class="settings-breadcrumb">Настройки <span>›</span> {current.title}</div>
+          <h2 class="settings-page-title">{current.title}</h2>
+          {current.id === "appearance" && <section class="settings-section">
+          <h3 class="settings-card-heading">Оформление браузера</h3>
           <div class="settings-row">
             <span>
               <strong>Тема</strong>
@@ -105,13 +134,11 @@ export function SettingsPage() {
               </button>
             </div>
           </div>
-        </section>
-
-        <ShieldSettings />
-        {isDesktop && navigator.userAgent.includes("Windows") && <Passwords />}
-
-        <section class="settings-section">
-          <h2>Данные</h2>
+        </section>}
+          {current.id === "shield" && <ShieldSettings />}
+          {current.id === "passwords" && nativeWindows && <Passwords />}
+          {current.id === "data" && <section class="settings-section">
+          <h3 class="settings-card-heading">Импорт и хранение данных</h3>
           {isDesktop && <div class="settings-row">
             <span><strong>Перенос из другого браузера</strong>
               <small>Закладки, вкладки, история, загрузки и настройки</small></span>
@@ -128,6 +155,21 @@ export function SettingsPage() {
               Очистить
             </button>
           </div>
+
+          {extensionNames.value.length > 0 && <div class="settings-row">
+            <details class="extension-list">
+              <summary>Список расширений · {extensionNames.value.length}</summary>
+              <p>Сохранены только названия. Расширения не установлены.</p>
+              <ul>{extensionNames.value.map(name => <li key={name}>{name}</li>)}</ul>
+            </details>
+            <button type="button" class="secondary-btn"
+              onClick={() => void invoke<BrowserSnapshot>("clear_extension_names").then(applySnapshot)}>
+              Убрать список
+            </button>
+          </div>}
+        </section>}
+          {current.id === "search" && <section class="settings-section">
+          <h3 class="settings-card-heading">Поисковик по умолчанию</h3>
           <div class="settings-row">
             <span>
               <strong>Поисковая система</strong>
@@ -141,21 +183,9 @@ export function SettingsPage() {
                 <option key={id} value={id}>{id === "Yandex" ? "Яндекс" : id}</option>)}
             </select> : "Google"}
           </div>
-          {extensionNames.value.length > 0 && <div class="settings-row">
-            <details class="extension-list">
-              <summary>Список расширений · {extensionNames.value.length}</summary>
-              <p>Сохранены только названия. Расширения не установлены.</p>
-              <ul>{extensionNames.value.map(name => <li key={name}>{name}</li>)}</ul>
-            </details>
-            <button type="button" class="secondary-btn"
-              onClick={() => void invoke<BrowserSnapshot>("clear_extension_names").then(applySnapshot)}>
-              Убрать список
-            </button>
-          </div>}
-        </section>
-
-        <section class="settings-section">
-          <h2>Горячие клавиши</h2>
+        </section>}
+          {current.id === "shortcuts" && <section class="settings-section">
+          <h3 class="settings-card-heading">Сочетания для быстрой работы</h3>
           <div class="shortcut-list">
             {hotkeys.map(([key, label]) => (
               <div class="settings-row" key={key}>
@@ -164,10 +194,9 @@ export function SettingsPage() {
               </div>
             ))}
           </div>
-        </section>
-
-        <section class="settings-section">
-          <h2>Обновления</h2>
+        </section>}
+          {current.id === "updates" && <section class="settings-section">
+          <h3 class="settings-card-heading">Текущая версия</h3>
           <div class="settings-row">
             <span>
               <strong>Версия браузера {runningVersion.value}</strong>
@@ -189,10 +218,9 @@ export function SettingsPage() {
               {updatePhase.value === "ready" ? "Показать обновление" : "Проверить обновления"}
             </button>
           </div>
-        </section>
-
-        <section class="settings-section">
-          <h2>О браузере</h2>
+        </section>}
+          {current.id === "about" && <section class="settings-section">
+          <h3 class="settings-card-heading">Altro Browser</h3>
           <p class="settings-about">
             Altro Browser — минималистичный браузер на Tauri 2 и Rust. Страницы рисует системный WebView2,
             интерфейс и состояние вкладок написаны на Rust и Preact. Без телеметрии и облачных сервисов.
@@ -204,7 +232,8 @@ export function SettingsPage() {
           >
             Открыть команды
           </button>
-        </section>
+        </section>}
+        </div>
       </div>
     </main>
   );

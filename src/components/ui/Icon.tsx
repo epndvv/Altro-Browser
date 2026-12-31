@@ -25,7 +25,7 @@ export type IconName =
   | "enter"
   | "minimize"
   | "maximize"
-  | "restore";
+  | "restore" | "key" | "info" | "settings";
 
 const paths: Record<IconName, string> = {
   shield: "M12 2.5 3.5 6v5c0 5 3.8 8.6 8.5 10.5 4.7-1.9 8.5-5.5 8.5-10.5V6L12 2.5ZM8.5 11.6l2.4 2.4 4.8-5",
@@ -56,6 +56,9 @@ const paths: Record<IconName, string> = {
   minimize: "M5 12h14",
   maximize: "M5 5h14v14H5Z",
   restore: "M9 5h10v10H9ZM5 9h10v10H5Z",
+  key: "M14.5 9a5.5 5.5 0 1 1-3.1-4.9A5.5 5.5 0 0 1 14.5 9ZM13 13l8 8m-3-3 2-2m-5-1 2-2",
+  info: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM12 11v5m0-8v.1",
+  settings: "M10 3h4l.7 2.5 1.7 1 2.5-.7 2 3.4-1.8 1.8v2l1.8 1.8-2 3.4-2.5-.7-1.7 1L14 21h-4l-.7-2.5-1.7-1-2.5.7-2-3.4L5 13v-2L3.1 9.2l2-3.4 2.5.7 1.7-1L10 3ZM12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z",
 };
 
 interface IconProps {

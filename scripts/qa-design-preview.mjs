@@ -18,6 +18,7 @@ async function menu(label) {
  await until("!!document.querySelector('.browser-menu')");
  await run("Array.from(document.querySelectorAll('.menu-item span')).find(e=>e.textContent==="+JSON.stringify(label)+").closest('button').click()");
 }
+async function settings(label) { await run("Array.from(document.querySelectorAll('.settings-nav-item')).find(b=>b.textContent.trim()==="+JSON.stringify(label)+").click()"); await until("document.querySelector('.settings-page-title')?.textContent.trim()==="+JSON.stringify(label)); }
 try{
  await run("localStorage.setItem('altro.theme','dark')"); await send("Page.reload");
  await delay(500);
@@ -34,6 +35,12 @@ try{
  await menu("Настройки");
  await until("!!document.querySelector('.settings-section')");
  await cap("02-dark-settings");
+ assert.equal(await run("document.querySelectorAll('.shortcut-list').length"),0);
+ await settings("Данные браузера");await cap("09-dark-data");
+ await settings("Горячие клавиши");await until("!!document.querySelector('.shortcut-list')");await cap("10-dark-shortcuts");
+ assert.equal(await run("document.querySelectorAll('.settings-section').length"),1);
+ await settings("Поисковая система");await cap("11-dark-search");
+ await settings("Внешний вид"); console.log("PASS categories and separate hotkeys");
  await run("Array.from(document.querySelectorAll('.segmented button')).find(e=>e.textContent.includes('Светлая')).click()");
  await until("document.documentElement.dataset.theme==='light'");
  assert.equal(await run("getComputedStyle(document.documentElement).colorScheme"),"light");
@@ -54,5 +61,5 @@ try{
  await menu("Загрузки");
  await until("!!document.querySelector('.chrome-page')");
  await cap("07-light-downloads");
- console.log("PASS history and downloads"); await menu("Настройки");await until("!!document.querySelector('.settings-section')"); await send("Emulation.setDeviceMetricsOverride",{width:720,height:520,deviceScaleFactor:1,mobile:false});await delay(200);assert.equal(await run("document.documentElement.scrollWidth <= innerWidth"),true);await cap("08-compact-settings");console.log("PASS minimum viewport");
+ console.log("PASS history and downloads"); await menu("Настройки");await until("!!document.querySelector('.settings-section')"); await send("Emulation.setDeviceMetricsOverride",{width:720,height:520,deviceScaleFactor:1,mobile:false});await delay(200);assert.equal(await run("document.documentElement.scrollWidth <= innerWidth"),true);await settings("Данные браузера");await cap("08-compact-settings");console.log("PASS minimum viewport"); await run("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Delete',code:'Delete',ctrlKey:true,shiftKey:true,bubbles:true,cancelable:true}))"); await until("document.querySelector('.settings-page-title')?.textContent.trim()==='Данные браузера'"); console.log("PASS Ctrl+Shift+Delete opens data category");
 } finally{ws.close()}

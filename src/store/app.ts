@@ -48,6 +48,8 @@ export const historyClearOpen = signal(false);
 /** Подсказки адресной строки — хром нужно поднять над WebView страницы. */
 export const suggestOpen = signal(false);
 export const theme = signal<Theme>(readTheme());
+export type SettingsSection = "appearance" | "shield" | "passwords" | "data" | "search" | "shortcuts" | "updates" | "about";
+export const settingsSection = signal<SettingsSection>("appearance");
 
 interface TabMenuState {
   tabId: string;

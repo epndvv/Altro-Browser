@@ -2,7 +2,7 @@ import { signal } from "@preact/signals";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { isDesktop } from "../../ipc/bridge";
-import { activeTab, navReload, openInNewTab, shieldOpen } from "../../store/app";
+import { activeTab, navReload, openInNewTab, settingsSection, shieldOpen } from "../../store/app";
 import { Icon } from "../ui/Icon";
 import "./shield.css";
 
@@ -142,6 +142,7 @@ export function ShieldMenu() {
         {error.value && <div class="shield-message" role="alert">{error.value}</div>}
         <button class="downloads-all" type="button" onClick={() => {
           close();
+          settingsSection.value = "shield";
           void openInNewTab("altro://settings");
         }}>Настройки защиты <Icon name="arrowRight" size={13} /></button>
       </div>
