@@ -23,3 +23,7 @@
 - PASS reset restores system Downloads, where subsequent download completed and payload matched.
 
 Reproduce with `node scripts/qa-default-folder.mjs` from the worktree after native build. The test creates an isolated profile and uniquely named local fixtures; it cleans up its own downloads. Installed browser and published 1.4.0 remain unchanged.
+
+## Settings typography
+
+31 December 2026, 13:16 MSK: Windows native browser QA completed, with matching browser/settings font family (Segoe UI Variable Text), 17px primary labels and 15px descriptions; no horizontal overflow in dark, light, appearance, 720x520 compact, or vertical-tab layout. Gray palette preserved.
