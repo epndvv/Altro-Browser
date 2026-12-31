@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { h, render } from "preact";
+import { useState } from "preact/hooks";
 import { act } from "preact/test-utils";
 import { createServer } from "vite";
 
@@ -62,27 +63,125 @@ try {
   assert.equal((await ipc.suggest("private")).length, 0);
   assert.equal((await ipc.tabClose(id)).tabs.length, 2);
 
+  const { inlineSuffix } = await server.ssrLoadModule("/src/utils/suggest.ts");
+  const wwwSite = { url: "https://www.youtube.com/" };
+  assert.equal(inlineSuffix("You", wwwSite), "tube.com");
+  assert.equal(inlineSuffix("www.you", wwwSite), "tube.com");
+  assert.equal(inlineSuffix("https://www.you", wwwSite), "tube.com/");
+  assert.equal(inlineSuffix("youtube.com", wwwSite), "");
+  assert.equal(inlineSuffix("video", wwwSite), undefined);
+
   // Смена вкладки без фокуса не запускает подсказки, поздний ответ не открывает их заново.
   const { useSearchSuggest } = await server.ssrLoadModule("/src/components/SearchSuggest/useSearchSuggest.ts");
-  globalThis.document = {};
+  const field = {
+    value: "",
+    selectionStart: 0,
+    selectionEnd: 0,
+    setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
+  };
+  const inputRef = { current: field };
+  globalThis.document = { activeElement: field };
   const root = {};
-  let search, timer;
+  let search, timer, setDraft, submitted;
   window.setTimeout = (fn) => (timer = fn);
   window.clearTimeout = (fn) => { if (fn === timer) timer = undefined; };
-  function Search({ value }) {
-    search = useSearchSuggest({ value, inputRef: { current: null } });
+  function Search() {
+    const [value, setValue] = useState("https://example.com/");
+    setDraft = setValue;
+    search = useSearchSuggest({ value, inputRef, onValueChange: setValue, onSubmit: url => { submitted = url; } });
+    const displayed = value + search.suffix;
+    if (displayed !== field.value) {
+      field.value = displayed;
+      field.setSelectionRange(displayed.length, displayed.length);
+    }
     return null;
   }
-  await act(() => render(h(Search, { value: "https://example.com/" }), root));
-  await act(() => render(h(Search, { value: "ex" }), root));
+  const edit = (value, inputType = "insertText", caret = value.length) => act(() => {
+    field.value = value;
+    field.setSelectionRange(caret, caret);
+    search.change({ inputType });
+  });
+  const key = async (value) => {
+    let swallowed = false;
+    await act(() => search.keyDown({ key: value, preventDefault() { swallowed = true; } }));
+    return swallowed;
+  };
+  const selection = () => [field.selectionStart, field.selectionEnd];
+
+  await act(() => render(h(Search), root));
+  await act(() => setDraft("ex"));
   assert.equal(timer, undefined);
   await act(search.focus);
   await act(async () => { timer(); search.blur(); });
   assert.equal(search.open, false);
+
   await act(search.focus);
+  await edit("e");
+  assert.equal(await key("Delete"), false);
   await act(async () => timer());
-  assert.equal(search.suffix, "ample.com");
-  await act(() => render(h(Search, { value: "other" }), root));
+  assert.equal(field.value, "e");
+
+  await edit("exa");
+  assert.equal(field.value, "example.com");
+  await act(async () => timer());
+  assert.equal(field.value, "example.com");
+  assert.deepEqual(selection(), [3, 11]);
+
+  // Продолжение ввода дополняется сразу, пока обновляется выдача Rust.
+  await edit("exam");
+  assert.equal(field.value, "example.com");
+  assert.deepEqual(selection(), [4, 11]);
+  assert.equal(search.suggestions.length, 0);
+  assert.equal(search.pendingList[0].url, "https://example.com/");
+  assert.equal(await key("Backspace"), true);
+  assert.equal(field.value, "exam");
+  assert.deepEqual(selection(), [4, 4]);
+  await act(async () => timer());
+  assert.equal(field.value, "exam");
+  assert.equal(search.suggestions[0].url, "https://example.com/");
+
+  await edit("examp");
+  assert.deepEqual(selection(), [5, 11]);
+  assert.equal(await key("Delete"), true);
+  assert.equal(field.value, "examp");
+  await act(async () => timer());
+  assert.equal(field.value, "examp");
+
+  await edit("exam", "deleteContentBackward");
+  await act(async () => timer());
+  assert.equal(field.value, "exam");
+
+  await edit("examp");
+  field.setSelectionRange(0, 11);
+  assert.equal(await key("Backspace"), false);
+  await edit("", "deleteContentBackward");
+  assert.equal(field.value, "");
+
+  await edit("exap", "insertText", 2);
+  await act(async () => timer());
+  assert.deepEqual(selection(), [2, 2]);
+  await edit("ex");
+  field.setSelectionRange(1, 1);
+  await act(async () => timer());
+  assert.equal(field.value, "ex");
+  assert.deepEqual(selection(), [1, 1]);
+
+  await ipc.navTo(id, "https://example.com/watch");
+  await ipc.navTo(id, "https://example.com/");
+  await edit("example.com");
+  await act(async () => timer());
+  assert.deepEqual(search.suggestions.map(item => item.url), ["https://example.com/", "https://example.com/watch"]);
+  assert.equal(field.value, "example.com");
+
+  // Enter использует реальный URL даже до обновления списка.
+  await edit("ex");
+  await act(async () => timer());
+  await edit("exa");
+  assert.equal(field.value, "example.com");
+  assert.equal(await key("Enter"), true);
+  assert.equal(submitted, "https://example.com/");
+
+  await act(() => setDraft("other"));
   await act(() => render(null, root));
   assert.equal(timer, undefined);
 
@@ -180,7 +279,7 @@ try {
   assert.deepEqual(changedBoth.bookmarks, []);
   assert.deepEqual(changedBoth.favicons, {});
   delete window.__TAURI_INTERNALS__;
-  console.log("OK: demo, tab restoration, privacy, download ordering, record rows and IPC revisions");
+  console.log("OK: demo, address suggestions, tab restoration, privacy, download ordering, record rows and IPC revisions");
 } finally {
   await server.close();
 }

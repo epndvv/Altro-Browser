@@ -14,17 +14,20 @@ function displayTarget(url: string): string {
 
 /**
  * Хвост, который можно дописать к введённому тексту.
- * Пустая строка — подсказка не продолжает ввод (например, совпала только по названию).
+ * Пустая строка — полное совпадение. undefined — совпадения с адресом нет.
  */
-export function inlineSuffix(typed: string, suggestion: Suggestion | undefined): string {
+export function inlineSuffix(typed: string, suggestion: Suggestion | undefined): string | undefined {
   const value = typed.trim();
-  if (!suggestion || !value || typed !== value) return "";
+  if (!suggestion || !value || typed !== value) return undefined;
 
   // Если пользователь уже начал со схемы, дописываем полный URL.
-  const target = /^[a-z][a-z0-9+.-]*:\/\//i.test(value)
-    ? suggestion.url
-    : displayTarget(suggestion.url);
-  if (target.length <= value.length) return "";
-  if (!target.toLowerCase().startsWith(value.toLowerCase())) return "";
-  return target.slice(value.length);
+  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(value);
+  const target = withScheme ? suggestion.url : displayTarget(suggestion.url);
+  const prefix = value.toLowerCase();
+  if (target.toLowerCase().startsWith(prefix)) return target.slice(value.length);
+  if (withScheme) return undefined;
+
+  // Поиск по истории считает www. необязательным префиксом домена.
+  const bare = target.replace(/^www\./i, "");
+  return bare.toLowerCase().startsWith(prefix) ? bare.slice(value.length) : undefined;
 }

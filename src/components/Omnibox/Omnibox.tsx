@@ -97,9 +97,9 @@ export function Omnibox() {
           spellcheck={false}
           aria-label="Адресная строка"
           role="combobox"
-          aria-autocomplete="list"
+          aria-autocomplete="both"
           aria-expanded={search.open}
-          onInput={(event) => search.change((event.target as HTMLInputElement).value)}
+          onInput={search.change}
           onFocus={(event) => {
             // MoveFocus can refocus this input while tab_new is finishing.
             // Select a displayed address, never the user's new-tab draft.
@@ -115,6 +115,7 @@ export function Omnibox() {
       {search.open && (
         <SuggestionList
           suggestions={search.suggestions}
+          pendingList={search.pendingList}
           selected={search.selected}
           variant="omnibox"
           onHover={search.select}

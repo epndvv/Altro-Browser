@@ -14,7 +14,7 @@ const EMPTY: Suggestion[] = [];
 
 /**
  * Общее поведение адресной строки и поиска на новой вкладке:
- * подсказки из Rust, inline-дополнение, стрелки, Esc и Backspace.
+ * подсказки из Rust, inline-дополнение и управление с клавиатуры.
  */
 export function useSearchSuggest({
   value,
@@ -25,11 +25,26 @@ export function useSearchSuggest({
   const [result, setResult] = useState<{ query: string; list: Suggestion[] }>();
   const [focused, setFocused] = useState(false);
   const [selected, setSelected] = useState(-1);
-  const [suffix, setSuffix] = useState("");
+  const [inlineValue, setInlineValue] = useState<string>();
   const [open, setOpen] = useState(false);
   const request = useRef(0);
   const query = value.trim();
   const suggestions = result?.query === query ? result.list : EMPTY;
+  const pendingList = open && query && result?.query !== query ? result?.list ?? EMPTY : EMPTY;
+
+  let suffix = "";
+  let inlineUrl: string | undefined;
+  // Пока Rust уточняет выдачу, продолжаем подходящий адрес из предыдущей.
+  if (open && selected < 0 && inlineValue === value && result
+      && query.toLowerCase().startsWith(result.query.toLowerCase())) {
+    for (const item of result.list) {
+      const ending = inlineSuffix(value, item);
+      if (ending === undefined) continue;
+      suffix = ending;
+      if (suffix) inlineUrl = item.url;
+      break;
+    }
+  }
 
   useEffect(() => {
     // Смена адреса фонового поля не должна запускать поиск по истории.
@@ -46,6 +61,13 @@ export function useSearchSuggest({
         .suggest(query)
         .then((list) => {
           if (id !== request.current) return;
+          // Пока шёл запрос, пользователь мог переместить курсор или выделить текст.
+          setInlineValue((typed) => {
+            const input = inputRef.current;
+            return typed !== undefined && input && document.activeElement === input
+              && input.selectionStart === typed.length && input.selectionEnd === input.value.length
+              ? typed : undefined;
+          });
           setResult({ query, list });
           setSelected(-1);
           setOpen(list.length > 0);
@@ -62,16 +84,7 @@ export function useSearchSuggest({
       ++request.current;
       window.clearTimeout(timer);
     };
-  }, [focused, value, suggestions.length]);
-
-  // Первая подсказка дописывается только когда пользователь сам ничего не выбрал.
-  useEffect(() => {
-    if (!open || selected >= 0 || !value.trim()) {
-      setSuffix("");
-      return;
-    }
-    setSuffix(inlineSuffix(value, suggestions[0]));
-  }, [open, selected, suggestions, value]);
+  }, [focused, query, suggestions.length]);
 
   useLayoutEffect(() => {
     const input = inputRef.current;
@@ -81,42 +94,41 @@ export function useSearchSuggest({
 
   const reset = () => {
     ++request.current;
-    setSuffix("");
+    setInlineValue(undefined);
     setSelected(-1);
     setOpen(false);
   };
 
   /** Открывает выбранную подсказку или введённый текст. */
   const submit = () => {
-    const target =
-      selected >= 0
-        ? suggestions[selected]?.url
-        : suffix && suggestions[0]
-          ? suggestions[0].url
-          : value.trim();
+    const target = selected >= 0 ? suggestions[selected]?.url : inlineUrl ?? query;
     if (!target) return;
     reset();
     onSubmit(target);
   };
 
-  const change = (next: string) => {
+  const change = (event: InputEvent) => {
+    const input = inputRef.current;
+    if (!input) return;
+    const next = input.value;
+    const nextQuery = next.trim();
     // Ответ на старый запрос не должен перебить только что введённый текст.
-    request.current += 1;
+    if (nextQuery !== query) ++request.current;
+    const canComplete = !event.isComposing && (!event.inputType || event.inputType === "insertText")
+      && input.selectionStart === next.length && input.selectionEnd === next.length;
+    setInlineValue(canComplete ? next : undefined);
     onValueChange(next);
-    setResult(undefined);
-    setSuffix("");
     setSelected(-1);
-    setOpen(!!next.trim());
+    setOpen(!!nextQuery);
   };
 
   const keyDown = (event: KeyboardEvent) => {
-    const input = inputRef.current;
+    if (event.isComposing) return;
 
     if (event.key === "ArrowDown") {
       if (!suggestions.length) return;
       event.preventDefault();
       setOpen(true);
-      setSuffix("");
       setSelected((index) => (index < suggestions.length - 1 ? index + 1 : 0));
       return;
     }
@@ -124,7 +136,6 @@ export function useSearchSuggest({
     if (event.key === "ArrowUp") {
       if (!suggestions.length) return;
       event.preventDefault();
-      setSuffix("");
       setSelected((index) => (index <= 0 ? -1 : index - 1));
       return;
     }
@@ -136,16 +147,14 @@ export function useSearchSuggest({
       return;
     }
 
-    if (event.key === "Backspace" && suffix) {
-      const start = input?.selectionStart ?? 0;
-      const end = input?.selectionEnd ?? 0;
-      if (start <= value.length && end >= value.length + suffix.length) {
+    if (event.key === "Backspace" || event.key === "Delete") {
+      const input = inputRef.current;
+      if (!suffix) setInlineValue(undefined);
+      else if (input?.selectionStart === value.length && input.selectionEnd === value.length + suffix.length) {
         event.preventDefault();
-        setSuffix("");
-        setSelected(-1);
-        requestAnimationFrame(() => input?.setSelectionRange(value.length, value.length));
-        return;
+        setInlineValue(undefined);
       }
+      return;
     }
 
     if (event.key === "Enter") {
@@ -173,6 +182,7 @@ export function useSearchSuggest({
 
   return {
     suggestions,
+    pendingList,
     selected,
     suffix,
     open,

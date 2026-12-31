@@ -162,9 +162,9 @@ export function NewTab() {
                 spellcheck={false}
                 aria-label="Поиск на новой вкладке"
                 role="combobox"
-                aria-autocomplete="list"
+                aria-autocomplete="both"
                 aria-expanded={search.open}
-                onInput={(event) => search.change((event.target as HTMLInputElement).value)}
+                onInput={search.change}
                 onFocus={search.focus}
                 onBlur={search.blur}
                 onKeyDown={search.keyDown}
@@ -175,6 +175,7 @@ export function NewTab() {
             {search.open && (
               <SuggestionList
                 suggestions={search.suggestions}
+                pendingList={search.pendingList}
                 selected={search.selected}
                 variant="newtab"
                 onHover={search.select}
