@@ -747,6 +747,80 @@ fn antivirus_requires_a_positive_detection() {
     assert_eq!(download_failure(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON::default()), None);
 }
 
+// WebView2 must return from DownloadStarting before showing a modal dialog.
+// COM references remain on its STA thread; a posted event drains dialogs serially.
+#[cfg(windows)]
+thread_local! {
+    static SAVE_DIALOGS: RefCell<std::collections::VecDeque<Box<dyn FnOnce()>>> = RefCell::default();
+    static SAVE_DIALOG_RUNNING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(windows)]
+fn drain_save_dialogs() {
+    if SAVE_DIALOG_RUNNING.with(|running| running.replace(true)) { return; }
+    while let Some(task) = SAVE_DIALOGS.with(|queue| queue.borrow_mut().pop_front()) {
+        task();
+    }
+    SAVE_DIALOG_RUNNING.with(|running| running.set(false));
+}
+
+#[cfg(windows)]
+fn queue_save_dialog(app: &tauri::AppHandle, task: Box<dyn FnOnce()>) -> bool {
+    SAVE_DIALOGS.with(|queue| queue.borrow_mut().push_back(task));
+    if SAVE_DIALOG_RUNNING.with(|running| running.get()) { return true; }
+    let app = app.clone();
+    if std::thread::Builder::new().name("altro-save-dialog".into())
+        .spawn(move || { let _ = app.run_on_main_thread(drain_save_dialogs); }).is_err() {
+        SAVE_DIALOGS.with(|queue| { queue.borrow_mut().pop_back(); });
+        return false;
+    }
+    true
+}
+
+#[cfg(windows)]
+fn choose_download_location(app: &tauri::AppHandle, suggested: &str) -> Option<String> {
+    use tauri::Manager;
+    use windows::core::HSTRING;
+    use windows::Win32::{
+        Foundation::HWND,
+        System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER},
+        UI::Shell::{FileSaveDialog, IFileSaveDialog, IShellItem, SHCreateItemFromParsingName,
+            FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST, FOS_DONTADDTORECENT,
+            SIGDN_FILESYSPATH},
+    };
+    use std::path::Path;
+    let path = Path::new(suggested);
+    let owner = match app.get_window("main").and_then(|w| w.hwnd().ok()) {
+        Some(owner) => owner,
+        None => { crate::diagnostics::event("save_dialog_no_owner", serde_json::json!({})); return None; }
+    };
+    let checked = |stage: &str, error: windows::core::Error| {
+        crate::diagnostics::event(stage, serde_json::json!({"code": format!("{:#x}", error.code().0)}));
+        error
+    };
+    unsafe {
+        let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).map_err(|e| checked("save_dialog_create_error", e)).ok()?;
+        let options = dialog.GetOptions().map_err(|e| checked("save_dialog_options_error", e)).ok()?;
+        dialog.SetOptions(options | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR
+            | FOS_OVERWRITEPROMPT | FOS_PATHMUSTEXIST | FOS_DONTADDTORECENT).map_err(|e| checked("save_dialog_set_options_error", e)).ok()?;
+        dialog.SetTitle(&HSTRING::from("Сохранить файл")).map_err(|e| checked("save_dialog_title_error", e)).ok()?;
+        if let Some(name) = path.file_name() {
+            dialog.SetFileName(&HSTRING::from(name)).map_err(|e| checked("save_dialog_name_error", e)).ok()?;
+        }
+        if let Some(parent) = path.parent() {
+            if let Ok(folder) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(parent.as_os_str()), None) {
+                let _ = dialog.SetFolder(&folder);
+            }
+        }
+        crate::diagnostics::event("save_dialog_show", serde_json::json!({}));
+        dialog.Show(Some(HWND(owner.0))).map_err(|e| checked("save_dialog_closed", e)).ok()?;
+        crate::diagnostics::event("save_dialog_selected", serde_json::json!({}));
+        let selected = dialog.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let selected = webview2_com::take_pwstr(selected);
+        (!selected.is_empty() && Path::new(&selected).is_absolute()).then_some(selected)
+    }
+}
+
 /// Подписываемся на WebView2 `DownloadStarting` и читаем точный прогресс
 /// (`BytesReceived` / `TotalBytesToReceive`). Tauri пробрасывает только
 /// события «началась»/«завершилась», поэтому этот слой нужен для процента.
@@ -769,6 +843,7 @@ pub fn track_download_progress(
     use windows::core::{Interface, PWSTR};
 
     let app = webview.app_handle().clone();
+    let tab_id = webview.label().to_owned();
     let _ = webview.with_webview(move |platform: PlatformWebview| unsafe {
         let controller = platform.controller();
         let Ok(core) = controller.CoreWebView2() else {
@@ -800,100 +875,142 @@ pub fn track_download_progress(
                 args.ResultFilePath(&mut result)?;
                 let path = take_pwstr(result);
 
-                // Управление (пауза/продолжение/отмена) идёт по тому же пути.
-                if !path.is_empty() {
-                    OPERATIONS.with(|ops| ops.borrow_mut().insert(path.clone(), operation.clone()));
-                }
-
-                let progress_state = state.clone();
-                let progress_url = url.clone();
-                let progress_path = path.clone();
-
-                let finish_state = state.clone();
-                let finish_path = path.clone();
-                let mut finish_token = 0i64;
-                let _ = operation.add_StateChanged(
-                    &StateChangedEventHandler::create(Box::new(move |active, _| {
-                        let Some(active) = active else {
-                            return Ok(());
-                        };
-                        // Запоздалое событие отменённой загрузки не должно завершить её повтор.
-                        if !current_operation(&finish_path, &active) {
-                            return Ok(());
-                        }
-                        let mut download_state = COREWEBVIEW2_DOWNLOAD_STATE::default();
-                        active.State(&mut download_state)?;
-                        if download_state == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS {
-                            return Ok(());
-                        }
-                        // При ошибке wry отдаёт path=None, но конкретная операция
-                        // знает свой путь ещё с DownloadStarting.
-                        let final_path = if finish_path.is_empty() {
-                            let mut result = PWSTR::null();
-                            let _ = active.ResultFilePath(&mut result);
-                            take_pwstr(result)
-                        } else {
-                            finish_path.clone()
-                        };
-                        if download_state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
-                            let _ = finish_state.finish_download_operation(
-                                &final_path,
-                                true,
-                            );
-                            forget_download_operation(&final_path, &active);
-                        } else {
-                            // Пауза и отмена уже выставили своё состояние в Rust;
-                            // для сетевой ошибки запись станет failed.
-                            let mut can_resume = Default::default();
-                            let _ = active.CanResume(&mut can_resume);
-                            let mut code = Default::default();
-                            let reason = active.InterruptReason(&mut code).ok().and_then(|_| download_failure(code));
-                            let resumable = can_resume.as_bool() && reason != Some("antivirus");
-                            let _ = finish_state.finish_download_interrupted(
-                                &final_path,
-                                resumable,
-                                reason,
-                            );
-                            // Прерванную, но возобновляемую операцию оставляем:
-                            // кнопка «Продолжить» вызывает Resume на этом handle.
-                            if !resumable {
-                                forget_download_operation(&final_path, &active);
-                            }
-                        }
-                        Ok(())
-                    })),
-                    &mut finish_token,
-                );
-
-                let mut progress_token = 0i64;
-                let _ = operation.add_BytesReceivedChanged(
-                    &BytesReceivedChangedEventHandler::create(Box::new(move |active, _| {
-                        let Some(active) = active else {
-                            return Ok(());
-                        };
-                        if !current_operation(&progress_path, &active) {
-                            return Ok(());
-                        }
-                        let mut received = 0i64;
-                        let mut total = 0i64;
-                        active.BytesReceived(&mut received)?;
-                        active.TotalBytesToReceive(&mut total)?;
-                        let _ = progress_state.update_download_progress(
-                            &progress_path,
-                            &progress_url,
-                            received.max(0) as u64,
-                            total,
-                        );
-                        Ok(())
-                    })),
-                    &mut progress_token,
-                );
-
-                if let Some(candidate) = &candidate {
-                    let response = candidate.borrow_mut().take(&url);
-                    if let Some(response) = response {
-                        response.try_accelerate(&app, &state, &url, &path, &operation);
+                let prompt = state.ask_download_location();
+                let register_state = state.clone();
+                let register_app = app.clone();
+                let register_url = url.clone();
+                let register_operation = operation.clone();
+                let register_candidate = candidate.clone();
+                let register = move |path: String| {
+                    let state = register_state;
+                    let app = register_app;
+                    let url = register_url;
+                    let operation = register_operation;
+                    let candidate = register_candidate;
+                    // Управление (пауза/продолжение/отмена) идёт по тому же пути.
+                    if !path.is_empty() {
+                        OPERATIONS.with(|ops| ops.borrow_mut().insert(path.clone(), operation.clone()));
                     }
+
+                    let progress_state = state.clone();
+                    let progress_url = url.clone();
+                    let progress_path = path.clone();
+
+                    let finish_state = state.clone();
+                    let finish_path = path.clone();
+                    let mut finish_token = 0i64;
+                    let _ = operation.add_StateChanged(
+                        &StateChangedEventHandler::create(Box::new(move |active, _| {
+                            let Some(active) = active else {
+                                return Ok(());
+                            };
+                            // Запоздалое событие отменённой загрузки не должно завершить её повтор.
+                            if !current_operation(&finish_path, &active) {
+                                return Ok(());
+                            }
+                            let mut download_state = COREWEBVIEW2_DOWNLOAD_STATE::default();
+                            active.State(&mut download_state)?;
+                            if download_state == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS {
+                                return Ok(());
+                            }
+                            // При ошибке wry отдаёт path=None, но конкретная операция
+                            // знает свой путь ещё с DownloadStarting.
+                            let final_path = if finish_path.is_empty() {
+                                let mut result = PWSTR::null();
+                                let _ = active.ResultFilePath(&mut result);
+                                take_pwstr(result)
+                            } else {
+                                finish_path.clone()
+                            };
+                            if download_state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
+                                let _ = finish_state.finish_download_operation(
+                                    &final_path,
+                                    true,
+                                );
+                                forget_download_operation(&final_path, &active);
+                            } else {
+                                // Пауза и отмена уже выставили своё состояние в Rust;
+                                // для сетевой ошибки запись станет failed.
+                                let mut can_resume = Default::default();
+                                let _ = active.CanResume(&mut can_resume);
+                                let mut code = Default::default();
+                                let reason = active.InterruptReason(&mut code).ok().and_then(|_| download_failure(code));
+                                let resumable = can_resume.as_bool() && reason != Some("antivirus");
+                                let _ = finish_state.finish_download_interrupted(
+                                    &final_path,
+                                    resumable,
+                                    reason,
+                                );
+                                // Прерванную, но возобновляемую операцию оставляем:
+                                // кнопка «Продолжить» вызывает Resume на этом handle.
+                                if !resumable {
+                                    forget_download_operation(&final_path, &active);
+                                }
+                            }
+                            Ok(())
+                        })),
+                        &mut finish_token,
+                    );
+
+                    let mut progress_token = 0i64;
+                    let _ = operation.add_BytesReceivedChanged(
+                        &BytesReceivedChangedEventHandler::create(Box::new(move |active, _| {
+                            let Some(active) = active else {
+                                return Ok(());
+                            };
+                            if !current_operation(&progress_path, &active) {
+                                return Ok(());
+                            }
+                            let mut received = 0i64;
+                            let mut total = 0i64;
+                            active.BytesReceived(&mut received)?;
+                            active.TotalBytesToReceive(&mut total)?;
+                            let _ = progress_state.update_download_progress(
+                                &progress_path,
+                                &progress_url,
+                                received.max(0) as u64,
+                                total,
+                            );
+                            Ok(())
+                        })),
+                        &mut progress_token,
+                    );
+
+                    if let Some(candidate) = &candidate {
+                        let response = candidate.borrow_mut().take(&url);
+                        if let Some(response) = response {
+                            response.try_accelerate(&app, &state, &url, &path, &operation);
+                        }
+                    }
+                };
+                if !prompt {
+                    register(path);
+                    return Ok(());
+                }
+                crate::diagnostics::event("save_dialog_requested", serde_json::json!({}));
+                let deferral = args.GetDeferral()?;
+                let dialog_args = args.clone();
+                let dialog_deferral = deferral.clone();
+                let dialog_app = app.clone();
+                let dialog_state = state.clone();
+                let dialog_tab = tab_id.clone();
+                let dialog_url = url.clone();
+                let scheduled = queue_save_dialog(&app, Box::new(move || {
+                    use windows::core::HSTRING;
+                    let chosen = choose_download_location(&dialog_app, &path);
+                    let accepted = chosen.and_then(|selected| {
+                        dialog_args.SetResultFilePath(&HSTRING::from(&selected)).ok()?;
+                        dialog_args.SetHandled(true).ok()?;
+                        dialog_state.start_download(&dialog_tab, &dialog_url, std::path::Path::new(&selected)).ok()?;
+                        register(selected);
+                        Some(())
+                    }).is_some();
+                    if !accepted { let _ = dialog_args.SetCancel(true); }
+                    let _ = dialog_deferral.Complete();
+                }));
+                if !scheduled {
+                    let _ = args.SetCancel(true);
+                    let _ = deferral.Complete();
                 }
                 Ok(())
             })),

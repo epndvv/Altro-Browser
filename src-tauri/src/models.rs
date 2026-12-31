@@ -6,6 +6,7 @@ use std::collections::HashMap;
 #[serde(rename_all = "camelCase")]
 pub struct BrowserSnapshot {
     pub sequence: u64,
+    pub ask_download_location: bool,
     pub search_engine: SearchEngine,
     pub history_total: usize,
     pub records_revision: u64,

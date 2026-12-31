@@ -489,6 +489,12 @@ pub async fn bookmarks_import(
 }
 
 #[tauri::command]
+pub async fn set_ask_download_location(state: State<'_, AppState>, enabled: bool) -> AppResult<BrowserSnapshot> {
+    state.set_ask_download_location(enabled)?;
+    state.snapshot()
+}
+
+#[tauri::command]
 pub async fn set_search_engine(
     state: State<'_, AppState>,
     engine: crate::models::SearchEngine,

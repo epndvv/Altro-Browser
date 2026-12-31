@@ -239,6 +239,7 @@ struct Data {
     // Keep an index for subsequent keystrokes instead of parsing every URL again.
     suggestions: Option<Arc<Vec<(String, Suggestion)>>>,
     records_revision: u64,
+    ask_download_location: bool,
     search_engine: SearchEngine,
     extension_names: Vec<String>,
     zoom: HashMap<String, f64>,
@@ -313,6 +314,7 @@ struct PersistedTab {
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct PersistedStore {
+    ask_download_location: bool,
     search_engine: SearchEngine,
     extension_names: Vec<String>,
     zoom: HashMap<String, f64>,
@@ -475,6 +477,7 @@ impl Default for AppState {
             data: Mutex::new(Data {
                 suggestions: None,
                 records_revision: 0,
+                ask_download_location: false,
                 search_engine: SearchEngine::default(),
                 extension_names: vec![],
                 zoom: HashMap::new(),
@@ -679,6 +682,7 @@ impl AppState {
         let mut data = lock(&self.0.data)?;
         data.tabs = tabs;
         data.search_engine = persisted.search_engine;
+        data.ask_download_location = persisted.ask_download_location;
         data.extension_names = persisted.extension_names;
         data.zoom = persisted.zoom;
         data.active_id = active_id;
@@ -769,6 +773,7 @@ impl AppState {
         let cached = records_revision == Some(revision);
         Ok(BrowserSnapshot {
             records_revision: revision,
+            ask_download_location: data.ask_download_location,
             search_engine: data.search_engine,
             extension_names: data.extension_names.clone(),
             history_total: data.history.len(),
@@ -1702,6 +1707,15 @@ impl AppState {
         Ok(url)
     }
 
+    pub fn ask_download_location(&self) -> bool {
+        self.0.data.lock().map(|data| data.ask_download_location).unwrap_or(false)
+    }
+
+    pub fn set_ask_download_location(&self, enabled: bool) -> AppResult<()> {
+        lock(&self.0.data)?.ask_download_location = enabled;
+        self.save_store()
+    }
+
     pub fn set_search_engine(&self, engine: SearchEngine) -> AppResult<()> {
         lock(&self.0.data)?.search_engine = engine;
         self.save_store()
@@ -1969,6 +1983,9 @@ impl AppState {
             .on_download(move |_webview, event| {
                 match event {
                     DownloadEvent::Requested { url, destination } => {
+                        // The native handler registers the final destination after the dialog.
+                        #[cfg(windows)]
+                        if download_state.ask_download_location() { return true; }
                         let _ = download_state.start_download(
                             &download_tab,
                             url.as_str(),
@@ -2059,7 +2076,7 @@ impl AppState {
 
     /// Регистрирует загрузку, запрошенную страницей. путь берём из WebView2 —
     /// он уже содержит место по умолчанию (обычно папка «Загрузки»).
-    fn start_download(
+    pub(crate) fn start_download(
         &self,
         tab_id: &str,
         url: &str,
@@ -2776,6 +2793,7 @@ impl AppState {
             .cloned()
             .collect::<Vec<_>>();
         PersistedStore {
+            ask_download_location: data.ask_download_location,
             search_engine: data.search_engine,
             extension_names: data.extension_names.clone(),
             zoom: data.zoom.clone(),

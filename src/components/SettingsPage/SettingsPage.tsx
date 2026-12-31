@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "preact/hooks";
-import { applySnapshot, applyTheme, clearHistory, extensionNames, historyTotal, paletteOpen, searchEngine, settingsSection, tabPosition, tabShape, tabLayoutBusy, tabLayoutError, applyTabPosition, applyTabShape, theme, type SettingsSection } from "../../store/app";
+import { askDownloadLocation, applySnapshot, applyTheme, clearHistory, extensionNames, historyTotal, paletteOpen, searchEngine, settingsSection, tabPosition, tabShape, tabLayoutBusy, tabLayoutError, applyTabPosition, applyTabShape, theme, type SettingsSection } from "../../store/app";
 import { checkForUpdates, runningVersion, updatePhase, updateStatusText, whatsNewOpen } from "../../updater";
 import { Icon, type IconName } from "../ui/Icon";
 import { showImport } from "../Welcome";
@@ -72,10 +72,36 @@ function SiteCache() {
   );
 }
 
+function DownloadSettings() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const label = "Спрашивать, куда сохранять каждый файл";
+  async function toggle() {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      applySnapshot(await invoke<BrowserSnapshot>("set_ask_download_location", { enabled: !askDownloadLocation.value }));
+    } catch {
+      setError("Не удалось сохранить настройку. Попробуйте ещё раз.");
+    } finally { setBusy(false); }
+  }
+  return <section class="settings-section">
+    <h3 class="settings-card-heading">Сохранение файлов</h3>
+    <div class="settings-row">
+      <span><strong>{label}</strong><small>Показывать окно выбора папки и имени файла перед загрузкой.</small></span>
+      <button type="button" class="shield-switch" role="switch" aria-label={label}
+        aria-checked={askDownloadLocation.value} disabled={busy} onClick={() => void toggle()} />
+    </div>
+    {error && <p class="settings-about" role="alert">{error}</p>}
+  </section>;
+}
+
 const categories: { id: SettingsSection; title: string; icon: IconName; nativeOnly?: boolean }[] = [
   { id: "appearance", title: "Внешний вид", icon: "sun" },
   { id: "shield", title: "Защита и приватность", icon: "shield", nativeOnly: true },
   { id: "passwords", title: "Пароли", icon: "key", nativeOnly: true },
+  { id: "downloads", title: "Загрузки", icon: "download", nativeOnly: true },
   { id: "data", title: "Данные браузера", icon: "folder" },
   { id: "search", title: "Поисковая система", icon: "search" },
   { id: "shortcuts", title: "Горячие клавиши", icon: "command" },
@@ -152,6 +178,7 @@ export function SettingsPage() {
         </section>}
           {current.id === "shield" && <ShieldSettings />}
           {current.id === "passwords" && nativeWindows && <Passwords />}
+          {current.id === "downloads" && nativeWindows && <DownloadSettings />}
           {current.id === "data" && <section class="settings-section">
           <h3 class="settings-card-heading">Импорт и хранение данных</h3>
           {isDesktop && <div class="settings-row">

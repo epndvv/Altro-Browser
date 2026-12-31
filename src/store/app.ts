@@ -26,6 +26,7 @@ export const canBack = computed(() => activeTab.value?.canBack ?? false);
 export const canForward = computed(() => activeTab.value?.canForward ?? false);
 export const history = computed(() => browser.value.history);
 export const historyTotal = computed(() => browser.value.historyTotal ?? history.value.length);
+export const askDownloadLocation = computed(() => browser.value.askDownloadLocation ?? false);
 export const searchEngine = computed(() => browser.value.searchEngine ?? "Google");
 const EMPTY_NAMES: string[] = [];
 export const extensionNames = computed(() => browser.value.extensionNames ?? EMPTY_NAMES);
@@ -49,7 +50,7 @@ export const historyClearOpen = signal(false);
 /** Подсказки адресной строки — хром нужно поднять над WebView страницы. */
 export const suggestOpen = signal(false);
 export const theme = signal<Theme>(readTheme());
-export type SettingsSection = "appearance" | "shield" | "passwords" | "data" | "search" | "shortcuts" | "updates" | "about";
+export type SettingsSection = "appearance" | "shield" | "passwords" | "downloads" | "data" | "search" | "shortcuts" | "updates" | "about";
 export const settingsSection = signal<SettingsSection>("appearance");
 export type TabPosition = "top" | "left";
 export type TabShape = "attached" | "floating";

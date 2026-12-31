@@ -156,6 +156,7 @@ pub fn run() {
             commands::bookmark_save,
             commands::bookmarks_import,
             commands::set_search_engine,
+            commands::set_ask_download_location,
             commands::clear_extension_names,
             migration::import_sources,
             migration::import_profile,
