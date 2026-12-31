@@ -30,6 +30,7 @@ use tauri::{
 };
 
 const CHROME_H: f64 = 84.0;
+const TAB_SIDEBAR_W: f64 = 224.0;
 const UPDATE_EVENT: &str = "tab://updated";
 /// Хром receives shortcut names from tab WebViews, which have no IPC access.
 pub const HOTKEY_EVENT: &str = "altro://hotkey";
@@ -246,6 +247,7 @@ struct Data {
     active_id: Option<String>,
     fullscreen_view: Option<Webview>,
     browser_fullscreen: bool,
+    tab_sidebar: bool,
     next_id: u64,
     history: Vec<HistoryEntry>,
     bookmarks: Vec<Bookmark>,
@@ -481,6 +483,7 @@ impl Default for AppState {
                 active_id: None,
                 fullscreen_view: None,
                 browser_fullscreen: false,
+                tab_sidebar: false,
                 next_id: 0,
                 history: Vec::new(),
                 bookmarks: Vec::new(),
@@ -1318,23 +1321,41 @@ impl AppState {
         Ok(())
     }
 
+    pub(crate) fn set_tab_sidebar(&self, visible: bool) -> AppResult<()> {
+        let previous = {
+            let mut data = lock(&self.0.data)?;
+            let previous = data.tab_sidebar;
+            data.tab_sidebar = visible;
+            previous
+        };
+        let result = self.window().and_then(|window| self.sync_bounds(&window));
+        if result.is_err() {
+            lock(&self.0.data)?.tab_sidebar = previous;
+            if let Ok(window) = self.window() {
+                let _ = self.sync_bounds(&window);
+            }
+        }
+        result
+    }
+
     pub(crate) fn resize_dock(&self, id: &str, width: u32) -> AppResult<()> {
-        let (view, fullscreen) = {
+        let (view, fullscreen, sidebar) = {
             let mut data = lock(&self.0.data)?;
             if width > 0 && data.active_id.as_deref() != Some(id) {
                 return Ok(());
             }
             let fullscreen = data.browser_fullscreen || data.page_is_fullscreen(id);
+            let sidebar = data.tab_sidebar;
             let Some(tab) = data.tabs.iter_mut().find(|t| t.meta.id == id) else {
                 return Ok(());
             };
             tab.dock_width = width;
-            (tab.webview.clone(), fullscreen)
+            (tab.webview.clone(), fullscreen, sidebar)
         };
         if let Some(view) = view {
             let window = self.window()?;
             let size = window.inner_size()?.to_logical(window.scale_factor()?);
-            view.set_bounds(page_bounds(size, width, fullscreen))?;
+            view.set_bounds(page_bounds(size, width, fullscreen, sidebar))?;
         }
         Ok(())
     }
@@ -1844,7 +1865,10 @@ impl AppState {
     fn attach_content(&self, app: AppHandle, id: &str, target_url: Url, builder: WebviewBuilder<Wry>, private: bool) -> AppResult<bool> {
         let window = self.window()?;
         let size: LogicalSize<f64> = window.inner_size()?.to_logical(window.scale_factor()?);
-        let bounds = page_bounds(size, 0, lock(&self.0.data)?.browser_fullscreen);
+        let bounds = {
+            let data = lock(&self.0.data)?;
+            page_bounds(size, 0, data.browser_fullscreen, data.tab_sidebar)
+        };
         let webview = window.add_child(builder, bounds.position, bounds.size)?;
         webview_tweaks::track_fullscreen(&webview, self.clone());
         webview_tweaks::disable_browser_accelerators(&webview);
@@ -3052,22 +3076,25 @@ impl AppState {
             data.tabs.iter().filter_map(|tab| {
                 let view = tab.webview.clone()?;
                 let fullscreen = data.browser_fullscreen || data.page_is_fullscreen(&tab.meta.id);
-                Some((view, tab.dock_width, fullscreen))
+                Some((view, tab.dock_width, fullscreen, data.tab_sidebar))
             }).collect::<Vec<_>>()
         };
 
-        for (webview, dock_width, fullscreen) in webviews {
-            webview.set_bounds(page_bounds(size, dock_width, fullscreen))?;
+        for (webview, dock_width, fullscreen, sidebar) in webviews {
+            webview.set_bounds(page_bounds(size, dock_width, fullscreen, sidebar))?;
         }
         Ok(())
     }
 }
 
-fn page_bounds(size: LogicalSize<f64>, dock_width: u32, fullscreen: bool) -> tauri::Rect {
-    let (top, right) = if fullscreen { (0., 0.) } else { (CHROME_H, f64::from(dock_width)) };
+fn page_bounds(size: LogicalSize<f64>, dock_width: u32, fullscreen: bool, sidebar: bool) -> tauri::Rect {
+    let (top, left, right) = if fullscreen { (0., 0., 0.) } else {
+        (CHROME_H, if sidebar { TAB_SIDEBAR_W } else { 0. }, f64::from(dock_width))
+    };
+    let right = right.min((size.width - left - 1.).max(0.));
     tauri::Rect {
-        position: LogicalPosition::new(0., top).into(),
-        size: LogicalSize::new((size.width - right).max(1.), (size.height - top).max(1.)).into(),
+        position: LogicalPosition::new(left, top).into(),
+        size: LogicalSize::new((size.width - left - right).max(1.), (size.height - top).max(1.)).into(),
     }
 }
 
@@ -3087,6 +3114,20 @@ mod tests {
         time::Instant,
     };
     use tauri::Url;
+
+    #[test]
+    fn tab_sidebar_reserves_space_and_fullscreen_does_not() {
+        let size = tauri::LogicalSize::new(1280.0, 800.0);
+        let horizontal = super::page_bounds(size, 0, false, false);
+        assert_eq!(horizontal.position.to_logical::<f64>(1.0), tauri::LogicalPosition::new(0.0, 84.0));
+        assert_eq!(horizontal.size.to_logical::<f64>(1.0), tauri::LogicalSize::new(1280.0, 716.0));
+        let vertical = super::page_bounds(size, 320, false, true);
+        assert_eq!(vertical.position.to_logical::<f64>(1.0), tauri::LogicalPosition::new(224.0, 84.0));
+        assert_eq!(vertical.size.to_logical::<f64>(1.0), tauri::LogicalSize::new(736.0, 716.0));
+        let fullscreen = super::page_bounds(size, 320, true, true);
+        assert_eq!(fullscreen.position.to_logical::<f64>(1.0), tauri::LogicalPosition::new(0.0, 0.0));
+        assert_eq!(fullscreen.size.to_logical::<f64>(1.0), size);
+    }
 
     fn test_download(id: &str, path: &str, state: &str) -> DownloadEntry {
         DownloadEntry {

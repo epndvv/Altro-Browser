@@ -40,6 +40,7 @@ import {
   downloadsOpen,
   shieldOpen,
   settingsSection,
+  tabPosition, tabShape, applyTabPosition, readTabPosition,
   menuOpen,
   moveTab, navigate, tabs,
   navBack,
@@ -286,6 +287,8 @@ export function App() {
           return;
         }
 
+        await applyTabPosition(readTabPosition());
+        if (disposed) return;
         const initial = await ipc.snapshot();
         if (disposed) return;
         const snapshot = initial.tabs.length > 0 ? initial : await ipc.tabNew();
@@ -416,7 +419,7 @@ export function App() {
   }
 
   return (
-    <div class="app">
+    <div class="app" data-tab-position={tabPosition.value} data-tab-shape={tabShape.value}>
       <header class="chrome" style={browserFullscreen.value ? { display: "none" } : undefined}>
         <div
           class="tabbar"
@@ -427,7 +430,7 @@ export function App() {
           }}
         >
           <div class="tabbar-drag tabbar-drag-start" data-tauri-drag-region="" />
-          <TabStrip />
+          {tabPosition.value === "top" ? <TabStrip key="top" /> : <div class="vertical-window-label" data-tauri-drag-region="">ALTRO</div>}
           <div class="tabbar-drag" data-tauri-drag-region="" />
           <WindowControls />
         </div>
@@ -495,7 +498,12 @@ export function App() {
         </div>
       </header>
 
-      {content}
+      <div class="browser-workspace">
+        {tabPosition.value === "left" && !browserFullscreen.value && <aside class="tab-sidebar" aria-label="Панель вкладок">
+          <TabStrip key="left" vertical />
+        </aside>}
+        <div class="workspace-content">{content}</div>
+      </div>
       {toolTarget && inspectorTab.value === toolTarget &&
         <Suspense fallback={null}><Inspector key={toolTarget} id={toolTarget} onClose={() => runShortcut("inspector")} /></Suspense>}
       <CommandPalette />

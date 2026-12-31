@@ -57,6 +57,7 @@ interface DragState {
   strip: HTMLDivElement;
   startX: number;
   startY: number;
+  vertical: boolean;
   layout?: {
     slots: TabSlot[];
     origin: TabSlot;
@@ -67,7 +68,7 @@ interface DragState {
   };
 }
 
-export function TabStrip() {
+export function TabStrip({vertical = false}: {vertical?: boolean}) {
   const openMenu = useCallback((event: MouseEvent, tab: TabMeta) => {
     event.preventDefault();
     event.stopPropagation();
@@ -123,8 +124,9 @@ export function TabStrip() {
       strip,
       startX: event.clientX,
       startY: event.clientY,
+      vertical,
     };
-  }, []);
+  }, [vertical]);
 
   /** Доводит вкладку до новой позиции и только потом меняет порядок в состоянии. */
   const settleDrag = (drag: DragState, canceled: boolean) => {
@@ -146,7 +148,7 @@ export function TabStrip() {
     drag.element.classList.remove("is-dragging");
     drag.element.classList.add("is-settling");
     drag.element.style.transition = `transform ${DRAG_SETTLE_MS}ms var(--ease)`;
-    drag.element.style.transform = `translateX(${finalDx}px)`;
+    drag.element.style.transform = `translate${drag.vertical ? "Y" : "X"}(${finalDx}px)`;
 
     if (canceled) {
       for (const slot of slots) {
@@ -196,14 +198,15 @@ export function TabStrip() {
         list.forEach((tab, index) => {
           if (tab.pinned !== pinned) return;
           const element = tabRefs.current.get(tab.id);
-          if (element) slots.push({ index, left: element.getBoundingClientRect().left, element });
+          if (element) { const rect = element.getBoundingClientRect(); slots.push({ index, left: drag.vertical ? rect.top : rect.left, element }); }
         });
         const origin = slots.find((slot) => slot.element === drag.element);
         if (!origin) return;
-        const gap = Number.parseFloat(getComputedStyle(drag.strip).columnGap) || 0;
+        const style = getComputedStyle(drag.strip);
+        const gap = Number.parseFloat(drag.vertical ? style.rowGap : style.columnGap) || 0;
         const lefts = slots.map((slot) => slot.left);
         drag.layout = {
-          slots, origin, target: origin, shift: drag.element.getBoundingClientRect().width + gap,
+          slots, origin, target: origin, shift: (drag.vertical ? drag.element.getBoundingClientRect().height : drag.element.getBoundingClientRect().width) + gap,
           minLeft: Math.min(...lefts), maxLeft: Math.max(...lefts),
         };
         dragClickGuard.current = performance.now() + DRAG_CLICK_GUARD_MS;
@@ -220,8 +223,8 @@ export function TabStrip() {
       if (event.cancelable) event.preventDefault();
 
       const { slots, origin, shift, minLeft, maxLeft } = drag.layout;
-      const left = Math.min(Math.max(origin.left + dx, minLeft), maxLeft);
-      drag.element.style.transform = `translateX(${left - origin.left}px)`;
+      const left = Math.min(Math.max(origin.left + (drag.vertical ? dy : dx), minLeft), maxLeft);
+      drag.element.style.transform = `translate${drag.vertical ? "Y" : "X"}(${left - origin.left}px)`;
 
       // Ближайший слот и есть новая позиция: так крайняя вкладка доезжает
       // до самого края панели, а не останавливается на полпути.
@@ -241,7 +244,7 @@ export function TabStrip() {
         let offset = 0;
         if (index > origin.index && index <= target.index) offset = -shift;
         if (index < origin.index && index >= target.index) offset = shift;
-        element.style.transform = offset ? `translateX(${offset}px)` : "";
+        element.style.transform = offset ? `translate${drag.vertical ? "Y" : "X"}(${offset}px)` : "";
       }
     };
 
@@ -313,7 +316,7 @@ export function TabStrip() {
   /** FLIP: соседние вкладки плавно доезжают до новых мест при добавлении и закрытии. */
   useLayoutEffect(() => {
     const current = new Map<string, number>();
-    tabRefs.current.forEach((element, id) => current.set(id, element.offsetLeft));
+    tabRefs.current.forEach((element, id) => current.set(id, vertical ? element.offsetTop : element.offsetLeft));
     const previous = positions.current;
     positions.current = current;
 
@@ -343,7 +346,7 @@ export function TabStrip() {
         const delta = before - after;
         if (Math.abs(delta) < 0.5) return;
         element.style.transition = "none";
-        element.style.transform = `translateX(${delta}px)`;
+        element.style.transform = `translate${vertical ? "Y" : "X"}(${delta}px)`;
         moved.push(element);
       });
     }
@@ -364,7 +367,7 @@ export function TabStrip() {
       cancelAnimationFrame(outerFrame);
       if (innerFrame !== null) cancelAnimationFrame(innerFrame);
     };
-  }, [tabLayout.value]);
+  }, [tabLayout.value, vertical]);
 
   // При выборе вкладки фон меняется сразу, без фейда.
   useLayoutEffect(() => {
@@ -391,6 +394,11 @@ export function TabStrip() {
     if (!strip || !element) return;
     const stripRect = strip.getBoundingClientRect();
     const tabRect = element.getBoundingClientRect();
+    if (vertical) {
+      if (tabRect.top < stripRect.top) strip.scrollTop -= stripRect.top - tabRect.top + 8;
+      else if (tabRect.bottom > stripRect.bottom) strip.scrollTop += tabRect.bottom - stripRect.bottom + 8;
+      return;
+    }
     if (tabRect.left < stripRect.left) {
       strip.scrollLeft -= stripRect.left - tabRect.left + 8;
     } else if (tabRect.right > stripRect.right) {
@@ -402,7 +410,7 @@ export function TabStrip() {
     const strip = stripRef.current;
     if (!strip) return;
     const onWheel = (event: WheelEvent) => {
-      if (strip.scrollWidth <= strip.clientWidth) return;
+      if (vertical || strip.scrollWidth <= strip.clientWidth) return;
       const delta =
         Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
       if (!delta) return;
@@ -417,7 +425,7 @@ export function TabStrip() {
     const measure = () => {
       const next = new Set<string>();
       tabRefs.current.forEach((element, id) => {
-        if (element.offsetWidth <= 84) next.add(id);
+        if (!vertical && element.offsetWidth <= 84) next.add(id);
       });
       setNarrow((previous) => {
         if (previous.size === next.size && [...next].every((id) => previous.has(id))) {
@@ -441,10 +449,10 @@ export function TabStrip() {
 
   return (
     <>
-      <div class="tabstrip" ref={stripRef} role="tablist" aria-label="Вкладки">
+      <div class="tabstrip" ref={stripRef} role="tablist" aria-orientation={vertical ? "vertical" : "horizontal"} aria-label="Вкладки">
         {tabs.value.map((tab) => (
           <TabButton key={tab.id} tab={tab} isActive={tab.id === activeTabId.value}
-            isNarrow={narrow.has(tab.id) && !tab.pinned} isClosing={closing.has(tab.id)}
+            vertical={vertical} isNarrow={narrow.has(tab.id) && !tab.pinned} isClosing={closing.has(tab.id)}
             tabRefs={tabRefs} dragClickGuard={dragClickGuard} openMenu={openMenu}
             beginDragCandidate={beginDragCandidate} requestClose={requestClose} />
         ))}
@@ -466,6 +474,7 @@ export function TabStrip() {
 interface TabButtonProps {
   tab: TabMeta;
   isActive: boolean;
+  vertical: boolean;
   isNarrow: boolean;
   isClosing: boolean;
   tabRefs: { current: Map<string, HTMLDivElement> };
@@ -476,7 +485,7 @@ interface TabButtonProps {
 }
 
 const TabButton = memo(function TabButton({
-  tab, isActive, isNarrow, isClosing, tabRefs, dragClickGuard, openMenu, beginDragCandidate, requestClose,
+  tab, isActive, vertical, isNarrow, isClosing, tabRefs, dragClickGuard, openMenu, beginDragCandidate, requestClose,
 }: TabButtonProps) {
   return (
     <div
@@ -528,7 +537,7 @@ const TabButton = memo(function TabButton({
           <Favicon src={tab.favicon} fallback={tabMark(tab)} />
         )}
       </span>
-      {!tab.pinned && <span class="tab-title">{tab.title}</span>}
+      {(!tab.pinned || vertical) && <span class="tab-title">{tab.title}</span>}
       {!tab.pinned && (
         <button
           class="tab-close"

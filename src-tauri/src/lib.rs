@@ -119,6 +119,7 @@ pub fn run() {
             commands::snapshot,
             commands::suggest,
             commands::tab_new,
+            commands::tab_sidebar,
             commands::page_zoom,
             #[cfg(windows)]
             page_tools::page_find,

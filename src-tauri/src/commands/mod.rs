@@ -7,7 +7,15 @@ use crate::{
 use std::{ffi::OsStr, path::Path, process::Command, sync::mpsc, time::Duration};
 #[cfg(target_os = "windows")]
 use std::{ffi::OsString, os::windows::process::CommandExt};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, State, Webview};
+
+#[tauri::command]
+pub fn tab_sidebar(webview: Webview, state: State<'_, AppState>, visible: bool) -> AppResult<()> {
+    if webview.label() != "chrome" {
+        return Err(AppError::new("Только интерфейс Altro может менять раскладку"));
+    }
+    state.set_tab_sidebar(visible)
+}
 
 #[derive(Clone, Copy)]
 enum OpenMode {

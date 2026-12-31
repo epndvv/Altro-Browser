@@ -1,29 +1,29 @@
 /* Altro Layer — visual foundations. Shared by browser chrome and internal pages. */
 :root {
   color-scheme: dark;
-  --bg: light-dark(#f3f5fa, #0d111b);
-  --surface: light-dark(#ffffff, #151b28);
-  --surface-2: light-dark(#e9edf5, #101522);
-  --elevated: light-dark(#f8faff, #1d2738);
-  --hover: light-dark(#e9eef8, #ffffff0d);
-  --active: light-dark(#e0e8ff, #738cff24);
-  --border: light-dark(#dce2ed, #2b3547);
-  --border-strong: light-dark(#b9c5d9, #465571);
-  --text: light-dark(#182338, #f0f3fa);
-  --muted: light-dark(#4a5870, #abb8cc);
-  --faint: light-dark(#5c6980, #8e9db5);
-  --accent: light-dark(#345ac9, #9aafff);
-  --accent-soft: light-dark(#345ac91c, #9aafff24);
-  --on-accent: light-dark(#ffffff, #111b35);
+  --bg: light-dark(#f4f5f6, #17191c);
+  --surface: light-dark(#ffffff, #1e2126);
+  --surface-2: light-dark(#eceff2, #191c20);
+  --elevated: light-dark(#f8fafb, #242830);
+  --hover: light-dark(#20242a0a, #ffffff0d);
+  --active: light-dark(#5f78911a, #7d96ad24);
+  --border: light-dark(#d9dee3, #30343b);
+  --border-strong: light-dark(#c3cad2, #3d434c);
+  --text: light-dark(#20242a, #e6e8eb);
+  --muted: light-dark(#5e6772, #a8afb8);
+  --faint: light-dark(#626b76, #959ca6);
+  --accent: light-dark(#5f7891, #7d96ad);
+  --accent-soft: light-dark(#5f78911f, #7d96ad29);
+  --on-accent: light-dark(#ffffff, #17191c);
   --danger: light-dark(#a6313b, #ff9aab);
   --success: light-dark(#176b53, #62d7ac);
-  --chrome-panel: var(--surface);
-  --chrome-strip: var(--surface-2);
-  --field: light-dark(#f1f4fa, #101725);
-  --tab-selected: light-dark(#ffffff, #253149);
+  --chrome-panel: light-dark(#ffffff, #23262c);
+  --chrome-strip: light-dark(#e4e7eb, #121316);
+  --field: light-dark(#f8fafb, #242830);
+  --tab-selected: light-dark(#ffffff, #23262c);
   --shadow-sm: 0 2px 6px light-dark(#1727470c, #00000028);
   --shadow-lg: 0 16px 40px light-dark(#17274724, #00000065);
-  --glow: light-dark(#4165df0a, #3959be17);
+
   --focus-ring: var(--accent);
   /* Keep the native Rust window layout contract: 40 + 44 = 84. */
   --tabbar-h: 40px;

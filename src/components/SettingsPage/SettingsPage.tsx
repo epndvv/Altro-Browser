@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "preact/hooks";
-import { applySnapshot, applyTheme, clearHistory, extensionNames, historyTotal, paletteOpen, searchEngine, settingsSection, theme, type SettingsSection } from "../../store/app";
+import { applySnapshot, applyTheme, clearHistory, extensionNames, historyTotal, paletteOpen, searchEngine, settingsSection, tabPosition, tabShape, tabLayoutBusy, tabLayoutError, applyTabPosition, applyTabShape, theme, type SettingsSection } from "../../store/app";
 import { checkForUpdates, runningVersion, updatePhase, updateStatusText, whatsNewOpen } from "../../updater";
 import { Icon, type IconName } from "../ui/Icon";
 import { showImport } from "../Welcome";
@@ -134,6 +134,21 @@ export function SettingsPage() {
               </button>
             </div>
           </div>
+          <div class="settings-row">
+            <span><strong>Расположение вкладок</strong><small>Панель сверху или слева от страницы.</small></span>
+            <div class="segmented" role="group" aria-label="Расположение вкладок">
+              <button type="button" class={tabPosition.value === "top" ? "is-on" : ""} aria-pressed={tabPosition.value === "top"} disabled={tabLayoutBusy.value} onClick={() => void applyTabPosition("top")}>Сверху</button>
+              <button type="button" class={tabPosition.value === "left" ? "is-on" : ""} aria-pressed={tabPosition.value === "left"} disabled={tabLayoutBusy.value} onClick={() => void applyTabPosition("left")}>Слева</button>
+            </div>
+          </div>
+          <div class="settings-row">
+            <span><strong>Форма вкладок</strong><small>Слитые с панелью или отдельные округлые вкладки.</small></span>
+            <div class="segmented" role="group" aria-label="Форма вкладок">
+              <button type="button" class={tabShape.value === "attached" ? "is-on" : ""} aria-pressed={tabShape.value === "attached"} onClick={() => applyTabShape("attached")}>Слитные</button>
+              <button type="button" class={tabShape.value === "floating" ? "is-on" : ""} aria-pressed={tabShape.value === "floating"} onClick={() => applyTabShape("floating")}>Облачные</button>
+            </div>
+          </div>
+          {tabLayoutError.value && <p class="settings-about" role="alert">{tabLayoutError.value}</p>}
         </section>}
           {current.id === "shield" && <ShieldSettings />}
           {current.id === "passwords" && nativeWindows && <Passwords />}

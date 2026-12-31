@@ -20,7 +20,7 @@ async function menu(label) {
 }
 async function settings(label) { await run("Array.from(document.querySelectorAll('.settings-nav-item')).find(b=>b.textContent.trim()==="+JSON.stringify(label)+").click()"); await until("document.querySelector('.settings-page-title')?.textContent.trim()==="+JSON.stringify(label)); }
 try{
- await run("localStorage.setItem('altro.theme','dark')"); await send("Page.reload");
+ await run("localStorage.setItem('altro.theme','dark'); localStorage.setItem('altro.tabPosition','top'); localStorage.setItem('altro.tabShape','attached')"); await send("Page.reload");
  await delay(500);
  await send("Emulation.setDeviceMetricsOverride",{width:1280,height:800,deviceScaleFactor:1,mobile:false});
  await until("!!document.querySelector('.newtab')");
@@ -62,4 +62,50 @@ try{
  await until("!!document.querySelector('.chrome-page')");
  await cap("07-light-downloads");
  console.log("PASS history and downloads"); await menu("Настройки");await until("!!document.querySelector('.settings-section')"); await send("Emulation.setDeviceMetricsOverride",{width:720,height:520,deviceScaleFactor:1,mobile:false});await delay(200);assert.equal(await run("document.documentElement.scrollWidth <= innerWidth"),true);await settings("Данные браузера");await cap("08-compact-settings");console.log("PASS minimum viewport"); await run("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Delete',code:'Delete',ctrlKey:true,shiftKey:true,bubbles:true,cancelable:true}))"); await until("document.querySelector('.settings-page-title')?.textContent.trim()==='Данные браузера'"); console.log("PASS Ctrl+Shift+Delete opens data category");
+
+ await send("Emulation.setDeviceMetricsOverride",{width:1280,height:800,deviceScaleFactor:1,mobile:false});
+ await settings("Внешний вид");
+ await run("Array.from(document.querySelectorAll('.segmented button')).find(e=>e.textContent.includes('Тёмная')).click()");
+ await until("document.documentElement.dataset.theme==='dark'");
+ await run("Array.from(document.querySelectorAll('.segmented button')).find(e=>e.textContent.trim()==='Слитные').click()");
+ await cap("12-gray-attached");
+ await run("Array.from(document.querySelectorAll('.segmented button')).find(e=>e.textContent.trim()==='Облачные').click()");
+ await until("document.querySelector('.app').dataset.tabShape==='floating'");
+ await cap("13-gray-floating");
+ await run("Array.from(document.querySelectorAll('.segmented button')).find(e=>e.textContent.trim()==='Слева').click()");
+ await until("!!document.querySelector('.tab-sidebar [aria-orientation=vertical]')");
+ assert.equal(await run("document.querySelector('.tab-sidebar').getBoundingClientRect().width"),224);
+ assert.equal(await run("document.querySelector('.workspace-content').getBoundingClientRect().x"),224);
+ assert.equal(await run("document.querySelector('.tabbar .tabstrip')===null"),true);
+ await cap("14-gray-vertical-settings");
+ await run("document.querySelector('.tab-sidebar .tab-add').click()");
+ await until("!!document.querySelector('.newtab')");
+ assert.equal(await run("getComputedStyle(document.querySelector('.newtab')).backgroundImage"),"none");
+ assert.equal(await run("getComputedStyle(document.querySelector('.newtab')).backgroundColor"),"rgb(23, 25, 28)");
+ await cap("15-gray-vertical-home");
+ console.log("PASS gray flat background and left 224px sidebar");
+ // Move a unique tab by a real pointer sequence along the vertical axis.
+ const rects=await run("Array.from(document.querySelectorAll('.tab-sidebar .tab')).map(e=>{const r=e.getBoundingClientRect();return {title:e.title,x:r.x+45,y:r.y+r.height/2}})");
+ const idx=rects.findIndex(r=>r.title.startsWith("История"));
+ assert(idx>0,"history testing tab");
+ const dest=rects[idx-1],source=rects[idx];
+ await send("Input.dispatchMouseEvent",{type:"mousePressed",x:source.x,y:source.y,button:"left",buttons:1,clickCount:1});
+ await send("Input.dispatchMouseEvent",{type:"mouseMoved",x:dest.x,y:dest.y,button:"left",buttons:1});
+ await delay(80);
+ await send("Input.dispatchMouseEvent",{type:"mouseReleased",x:dest.x,y:dest.y,button:"left",buttons:0,clickCount:1});
+ await until("Array.from(document.querySelectorAll('.tab-sidebar .tab'))["+ (idx-1) +"].title.startsWith('История')");
+ console.log("PASS vertical tab drag");
+ await menu("Настройки");await until("!!document.querySelector('.settings-page')");
+ await settings("Внешний вид");
+ await run("Array.from(document.querySelectorAll('.segmented button')).find(e=>e.textContent.trim()==='Слитные').click()");
+ await until("document.querySelector('.app').dataset.tabShape==='attached'");
+ await cap("16-gray-vertical-attached");
+ await send("Page.reload");
+ await until("!!document.querySelector('.tab-sidebar')");
+ assert.equal(await run("document.querySelector('.app').dataset.tabShape"),"attached");
+ console.log("PASS layout persisted after reload");
+ await menu("Настройки");await until("!!document.querySelector('.settings-page')");await settings("Внешний вид");
+ await run("Array.from(document.querySelectorAll('.segmented button')).find(e=>e.textContent.trim()==='Сверху').click()");
+ await until("document.querySelector('.app').dataset.tabPosition==='top' && !document.querySelector('.tab-sidebar')");
+ console.log("PASS returns to horizontal");
 } finally{ws.close()}

@@ -1,5 +1,6 @@
 import { computed, signal } from "@preact/signals";
-import { ipc, type BookmarkInput, type BrowserSnapshot, type BrowserUpdate, type TabMeta } from "../ipc/bridge";
+import { invoke } from "@tauri-apps/api/core";
+import { ipc, isDesktop, type BookmarkInput, type BrowserSnapshot, type BrowserUpdate, type TabMeta } from "../ipc/bridge";
 
 type Theme = "dark" | "light";
 
@@ -50,6 +51,25 @@ export const suggestOpen = signal(false);
 export const theme = signal<Theme>(readTheme());
 export type SettingsSection = "appearance" | "shield" | "passwords" | "data" | "search" | "shortcuts" | "updates" | "about";
 export const settingsSection = signal<SettingsSection>("appearance");
+export type TabPosition = "top" | "left";
+export type TabShape = "attached" | "floating";
+export const tabPosition = signal<TabPosition>("top");
+export const tabShape = signal<TabShape>(readLayoutValue("altro.tabShape") === "floating" ? "floating" : "attached");
+export const tabLayoutBusy = signal(false);
+export const tabLayoutError = signal("");
+function readLayoutValue(key: string) { try { return localStorage.getItem(key); } catch { return null; } }
+function saveLayoutValue(key: string, value: string) { try { localStorage.setItem(key, value); } catch { /* local storage unavailable */ } }
+export function readTabPosition(): TabPosition { return readLayoutValue("altro.tabPosition") === "left" ? "left" : "top"; }
+export async function applyTabPosition(next: TabPosition) {
+  if (tabLayoutBusy.value) return;
+  tabLayoutBusy.value = true; tabLayoutError.value = "";
+  try {
+    if (isDesktop) await invoke("tab_sidebar", {visible: next === "left"});
+    tabPosition.value = next; saveLayoutValue("altro.tabPosition", next);
+  } catch (error) { tabLayoutError.value = "Не удалось изменить расположение вкладок."; console.error(error); }
+  finally { tabLayoutBusy.value = false; }
+}
+export function applyTabShape(next: TabShape) { tabShape.value = next; saveLayoutValue("altro.tabShape", next); }
 
 interface TabMenuState {
   tabId: string;
