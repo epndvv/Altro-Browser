@@ -82,6 +82,8 @@ export interface BrowserSnapshot {
   sequence?: number;
   searchEngine?: string;
   askDownloadLocation?: boolean;
+  downloadFolder?: string | null;
+  systemDownloadFolder?: string | null;
   extensionNames?: string[];
   historyTotal?: number;
   recordsRevision?: number;

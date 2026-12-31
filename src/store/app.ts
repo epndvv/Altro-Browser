@@ -26,6 +26,8 @@ export const canBack = computed(() => activeTab.value?.canBack ?? false);
 export const canForward = computed(() => activeTab.value?.canForward ?? false);
 export const history = computed(() => browser.value.history);
 export const historyTotal = computed(() => browser.value.historyTotal ?? history.value.length);
+export const downloadFolder = computed(() => browser.value.downloadFolder ?? null);
+export const systemDownloadFolder = computed(() => browser.value.systemDownloadFolder ?? "Системная папка «Загрузки»");
 export const askDownloadLocation = computed(() => browser.value.askDownloadLocation ?? false);
 export const searchEngine = computed(() => browser.value.searchEngine ?? "Google");
 const EMPTY_NAMES: string[] = [];

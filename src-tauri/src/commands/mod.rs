@@ -488,6 +488,31 @@ pub async fn bookmarks_import(
     Ok((state.snapshot()?, added))
 }
 
+#[cfg(windows)]
+#[tauri::command]
+pub async fn choose_download_folder(app: AppHandle, webview: Webview, state: State<'_, AppState>) -> AppResult<BrowserSnapshot> {
+    if webview.label() != "chrome" { return Err(AppError::new("Только интерфейс Altro может менять папку загрузок")); }
+    let initial = state.download_folder();
+    let (sender, receiver) = mpsc::channel();
+    let app_for_dialog = app.clone();
+    app.run_on_main_thread(move || {
+        let _ = webview_tweaks::queue_download_folder_dialog(&app_for_dialog, initial, sender);
+    })?;
+    let selected = tauri::async_runtime::spawn_blocking(move || receiver.recv())
+        .await.map_err(|_| AppError::new("Ошибка окна выбора папки"))?
+        .map_err(|_| AppError::new("Окно выбора папки недоступно"))??;
+    if let Some(folder) = selected { state.set_download_folder(Some(folder))?; }
+    state.snapshot()
+}
+
+#[cfg(windows)]
+#[tauri::command]
+pub async fn reset_download_folder(webview: Webview, state: State<'_, AppState>) -> AppResult<BrowserSnapshot> {
+    if webview.label() != "chrome" { return Err(AppError::new("Только интерфейс Altro может менять папку загрузок")); }
+    state.set_download_folder(None)?;
+    state.snapshot()
+}
+
 #[tauri::command]
 pub async fn set_ask_download_location(state: State<'_, AppState>, enabled: bool) -> AppResult<BrowserSnapshot> {
     state.set_ask_download_location(enabled)?;

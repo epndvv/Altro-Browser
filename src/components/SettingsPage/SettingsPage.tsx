@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "preact/hooks";
-import { askDownloadLocation, applySnapshot, applyTheme, clearHistory, extensionNames, historyTotal, paletteOpen, searchEngine, settingsSection, tabPosition, tabShape, tabLayoutBusy, tabLayoutError, applyTabPosition, applyTabShape, theme, type SettingsSection } from "../../store/app";
+import { askDownloadLocation, downloadFolder, systemDownloadFolder, applySnapshot, applyTheme, clearHistory, extensionNames, historyTotal, paletteOpen, searchEngine, settingsSection, tabPosition, tabShape, tabLayoutBusy, tabLayoutError, applyTabPosition, applyTabShape, theme, type SettingsSection } from "../../store/app";
 import { checkForUpdates, runningVersion, updatePhase, updateStatusText, whatsNewOpen } from "../../updater";
 import { Icon, type IconName } from "../ui/Icon";
 import { showImport } from "../Welcome";
@@ -86,8 +86,26 @@ function DownloadSettings() {
       setError("Не удалось сохранить настройку. Попробуйте ещё раз.");
     } finally { setBusy(false); }
   }
+  async function chooseFolder(reset = false) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      applySnapshot(await invoke<BrowserSnapshot>(reset ? "reset_download_folder" : "choose_download_folder"));
+    } catch {
+      setError("Не удалось изменить папку загрузок. Попробуйте ещё раз.");
+    } finally { setBusy(false); }
+  }
+  const location = downloadFolder.value ?? systemDownloadFolder.value;
   return <section class="settings-section">
     <h3 class="settings-card-heading">Сохранение файлов</h3>
+    <div class="settings-row">
+      <span style={{minWidth: 0}}><strong>Папка загрузок</strong>
+        <small title={location} style={{overflowWrap: "anywhere"}}>{location}</small>
+        {downloadFolder.value && <button type="button" class="text-btn" disabled={busy} onClick={() => void chooseFolder(true)}>Восстановить по умолчанию</button>}
+      </span>
+      <button type="button" class="secondary-btn" disabled={busy} onClick={() => void chooseFolder()}>Изменить</button>
+    </div>
     <div class="settings-row">
       <span><strong>{label}</strong><small>Показывать окно выбора папки и имени файла перед загрузкой.</small></span>
       <button type="button" class="shield-switch" role="switch" aria-label={label}

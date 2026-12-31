@@ -778,6 +778,80 @@ fn queue_save_dialog(app: &tauri::AppHandle, task: Box<dyn FnOnce()>) -> bool {
 }
 
 #[cfg(windows)]
+pub(crate) fn queue_download_folder_dialog(
+    app: &tauri::AppHandle,
+    initial: Option<String>,
+    sender: std::sync::mpsc::Sender<crate::error::AppResult<Option<String>>>,
+) -> bool {
+    let handle = app.clone();
+    queue_save_dialog(app, Box::new(move || {
+        let _ = sender.send(choose_download_folder(&handle, initial));
+    }))
+}
+
+#[cfg(windows)]
+fn choose_download_folder(app: &tauri::AppHandle, initial: Option<String>) -> crate::error::AppResult<Option<String>> {
+    use crate::error::AppError;
+    use tauri::Manager;
+    use windows::core::HSTRING;
+    use windows::Win32::{
+        Foundation::HWND,
+        System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER},
+        UI::Shell::{FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName,
+            FOS_PICKFOLDERS, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_PATHMUSTEXIST,
+            FOS_DONTADDTORECENT, SIGDN_FILESYSPATH},
+    };
+    let unavailable = |_| AppError::new("Не удалось открыть окно выбора папки");
+    let owner = app.get_window("main").and_then(|w| w.hwnd().ok())
+        .ok_or_else(|| AppError::new("Окно Altro недоступно"))?;
+    let initial = initial.or_else(|| app.path().download_dir().ok().map(|p| p.to_string_lossy().into_owned()));
+    unsafe {
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).map_err(unavailable)?;
+        dialog.SetOptions(dialog.GetOptions().map_err(unavailable)? | FOS_PICKFOLDERS
+            | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | FOS_PATHMUSTEXIST | FOS_DONTADDTORECENT).map_err(unavailable)?;
+        dialog.SetTitle(&HSTRING::from("Выберите папку загрузок")).map_err(unavailable)?;
+        if let Some(initial) = initial {
+            if let Ok(folder) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(&initial), None) {
+                let _ = dialog.SetFolder(&folder);
+            }
+        }
+        if let Err(error) = dialog.Show(Some(HWND(owner.0))) {
+            if error.code().0 as u32 == 0x800704c7 { return Ok(None); }
+            return Err(unavailable(error));
+        }
+        let path = dialog.GetResult().map_err(unavailable)?.GetDisplayName(SIGDN_FILESYSPATH).map_err(unavailable)?;
+        Ok(Some(webview2_com::take_pwstr(path)))
+    }
+}
+
+// A configured folder uses a fresh filename when a previous or active download
+// already occupies it. If it disappears, ask for a location instead of silently
+// saving in another folder.
+#[cfg(windows)]
+fn destination_in_folder(folder: &str, suggested: &str, state: &crate::state::AppState) -> Option<String> {
+    use std::path::Path;
+    let directory = Path::new(folder);
+    if !directory.is_absolute() || !directory.is_dir() { return None; }
+    let file = Path::new(suggested).file_name()?;
+    let file = Path::new(file);
+    let stem = file.file_stem()?.to_string_lossy();
+    let extension = file.extension().map(|ext| format!(".{}", ext.to_string_lossy())).unwrap_or_default();
+    let active = state.active_download_paths().ok()?;
+    for n in 0..1000 {
+        let candidate = if n == 0 { directory.join(file) } else { directory.join(format!("{stem} ({n}){extension}")) };
+        let name = candidate.to_string_lossy().into_owned();
+        if !candidate.try_exists().unwrap_or(true)
+            && !Path::new(&format!("{name}.crdownload")).try_exists().unwrap_or(true)
+            && !Path::new(&format!("{name}.part")).try_exists().unwrap_or(true)
+            && !active.iter().any(|p| p.to_lowercase() == name.to_lowercase())
+        {
+            return Some(name);
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
 fn choose_download_location(app: &tauri::AppHandle, suggested: &str) -> Option<String> {
     use tauri::Manager;
     use windows::core::HSTRING;
@@ -875,7 +949,9 @@ pub fn track_download_progress(
                 args.ResultFilePath(&mut result)?;
                 let path = take_pwstr(result);
 
-                let prompt = state.ask_download_location();
+                let folder = state.download_folder();
+                let custom_path = folder.as_deref().and_then(|folder| destination_in_folder(folder, &path, &state));
+                let prompt = state.ask_download_location() || (folder.is_some() && custom_path.is_none());
                 let register_state = state.clone();
                 let register_app = app.clone();
                 let register_url = url.clone();
@@ -984,9 +1060,21 @@ pub fn track_download_progress(
                     }
                 };
                 if !prompt {
-                    register(path);
+                    if let Some(selected) = custom_path {
+                        use windows::core::HSTRING;
+                        if args.SetResultFilePath(&HSTRING::from(&selected)).is_err()
+                            || args.SetHandled(true).is_err()
+                            || state.start_download(&tab_id, &url, std::path::Path::new(&selected)).is_err() {
+                            let _ = args.SetCancel(true);
+                        } else {
+                            register(selected);
+                        }
+                    } else {
+                        register(path);
+                    }
                     return Ok(());
                 }
+                let path = custom_path.unwrap_or(path);
                 crate::diagnostics::event("save_dialog_requested", serde_json::json!({}));
                 let deferral = args.GetDeferral()?;
                 let dialog_args = args.clone();

@@ -10,3 +10,16 @@
   - PASS setting persisted after restarting the application
   - PASS disabling prompts downloaded to standard Downloads, bytes match (23/23), entry completed
 - The test files were removed after verification; no installation or release.
+
+## Default folder preference — additional Windows QA
+
+31 December 2026, 13:08 MSK native build; isolated profile test completed at 13:10+ MSK.
+
+- PASS native folder picker cancellation preserves default.
+- PASS folder picker selection updates settings.
+- PASS automatic download to chosen folder; name collision renamed (1), existing file and new payload verified.
+- PASS chosen folder persists after restart.
+- PASS per-file save dialog overrides the default.
+- PASS reset restores system Downloads, where subsequent download completed and payload matched.
+
+Reproduce with `node scripts/qa-default-folder.mjs` from the worktree after native build. The test creates an isolated profile and uniquely named local fixtures; it cleans up its own downloads. Installed browser and published 1.4.0 remain unchanged.

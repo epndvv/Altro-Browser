@@ -239,6 +239,8 @@ struct Data {
     // Keep an index for subsequent keystrokes instead of parsing every URL again.
     suggestions: Option<Arc<Vec<(String, Suggestion)>>>,
     records_revision: u64,
+    download_folder: Option<String>,
+    system_download_folder: Option<String>,
     ask_download_location: bool,
     search_engine: SearchEngine,
     extension_names: Vec<String>,
@@ -314,6 +316,7 @@ struct PersistedTab {
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct PersistedStore {
+    download_folder: Option<String>,
     ask_download_location: bool,
     search_engine: SearchEngine,
     extension_names: Vec<String>,
@@ -477,6 +480,8 @@ impl Default for AppState {
             data: Mutex::new(Data {
                 suggestions: None,
                 records_revision: 0,
+                download_folder: None,
+                system_download_folder: None,
                 ask_download_location: false,
                 search_engine: SearchEngine::default(),
                 extension_names: vec![],
@@ -556,6 +561,7 @@ impl AppState {
         };
 
         self.apply_persisted(persisted)?;
+        lock(&self.0.data)?.system_download_folder = app.path().download_dir().ok().map(|p| p.to_string_lossy().into_owned());
         // Путь появляется только после загрузки: до этого save_store ничего
         // не пишет и пустое стартовое состояние не затирает файл сессии.
         *lock(&self.0.store_path)? = Some(path);
@@ -683,6 +689,7 @@ impl AppState {
         data.tabs = tabs;
         data.search_engine = persisted.search_engine;
         data.ask_download_location = persisted.ask_download_location;
+        data.download_folder = persisted.download_folder.filter(|path| Path::new(path).is_absolute());
         data.extension_names = persisted.extension_names;
         data.zoom = persisted.zoom;
         data.active_id = active_id;
@@ -774,6 +781,8 @@ impl AppState {
         Ok(BrowserSnapshot {
             records_revision: revision,
             ask_download_location: data.ask_download_location,
+            download_folder: data.download_folder.clone(),
+            system_download_folder: data.system_download_folder.clone(),
             search_engine: data.search_engine,
             extension_names: data.extension_names.clone(),
             history_total: data.history.len(),
@@ -1707,6 +1716,18 @@ impl AppState {
         Ok(url)
     }
 
+    pub fn download_folder(&self) -> Option<String> {
+        self.0.data.lock().ok()?.download_folder.clone()
+    }
+
+    pub fn set_download_folder(&self, folder: Option<String>) -> AppResult<()> {
+        if folder.as_ref().is_some_and(|path| !Path::new(path).is_absolute() || !Path::new(path).is_dir()) {
+            return Err(AppError::new("Папка загрузок недоступна"));
+        }
+        lock(&self.0.data)?.download_folder = folder;
+        self.save_store()
+    }
+
     pub fn ask_download_location(&self) -> bool {
         self.0.data.lock().map(|data| data.ask_download_location).unwrap_or(false)
     }
@@ -1985,7 +2006,7 @@ impl AppState {
                     DownloadEvent::Requested { url, destination } => {
                         // The native handler registers the final destination after the dialog.
                         #[cfg(windows)]
-                        if download_state.ask_download_location() { return true; }
+                        if download_state.ask_download_location() || download_state.download_folder().is_some() { return true; }
                         let _ = download_state.start_download(
                             &download_tab,
                             url.as_str(),
@@ -2793,6 +2814,7 @@ impl AppState {
             .cloned()
             .collect::<Vec<_>>();
         PersistedStore {
+            download_folder: data.download_folder.clone(),
             ask_download_location: data.ask_download_location,
             search_engine: data.search_engine,
             extension_names: data.extension_names.clone(),

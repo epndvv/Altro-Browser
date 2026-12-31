@@ -157,6 +157,10 @@ pub fn run() {
             commands::bookmarks_import,
             commands::set_search_engine,
             commands::set_ask_download_location,
+            #[cfg(windows)]
+            commands::choose_download_folder,
+            #[cfg(windows)]
+            commands::reset_download_folder,
             commands::clear_extension_names,
             migration::import_sources,
             migration::import_profile,

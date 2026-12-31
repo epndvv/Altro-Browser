@@ -7,6 +7,8 @@ use std::collections::HashMap;
 pub struct BrowserSnapshot {
     pub sequence: u64,
     pub ask_download_location: bool,
+    pub download_folder: Option<String>,
+    pub system_download_folder: Option<String>,
     pub search_engine: SearchEngine,
     pub history_total: usize,
     pub records_revision: u64,
