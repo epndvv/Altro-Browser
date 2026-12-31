@@ -1,0 +1,118 @@
+/* Altro Layer — shared component recipes; geometry stays compatible with native chrome. */
+.tabbar { flex-basis: var(--tabbar-h); height: var(--tabbar-h); }
+.toolbar { flex-basis: var(--toolbar-h); height: var(--toolbar-h); gap: var(--space-2); padding-inline: var(--space-2); }
+.tabstrip {
+  height: var(--tabbar-h);
+  align-items: center;
+  gap: var(--space-1);
+  padding-inline: var(--space-1);
+}
+.tab {
+  height: 30px;
+  padding-inline: 10px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+}
+.tab.is-active {
+  background: var(--tab-selected);
+  border-color: var(--border-strong);
+  box-shadow: inset 0 1px 0 var(--accent);
+}
+.tab.is-active .tab-title { font-weight: 600; }
+.tab-add { align-self: center; margin-bottom: 0; }
+.icon-btn, .tab-add { width: var(--control-h); height: var(--control-h); }
+.icon-btn.is-on:not(.bookmark-btn) { color: var(--accent); background: var(--accent-soft); }
+.omnibox {
+  height: var(--control-h);
+  max-width: 760px;
+  border-radius: var(--radius-md);
+  background: var(--field);
+}
+.omnibox-suggestions { max-width: 760px; }
+.omnibox:focus-within, .newtab-search:focus-within .newtab-search-row {
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.newtab {
+  background: radial-gradient(ellipse at 50% 32%, var(--glow), transparent 58%), var(--bg);
+}
+.brand {
+  gap: var(--space-3);
+  font-size: 30px;
+  font-weight: 650;
+  letter-spacing: .16em;
+}
+.brand-icon { width: 40px; height: 40px; }
+.newtab-tagline {
+  margin: var(--space-2) 0 0;
+  color: var(--muted);
+  font-size: var(--type-body);
+  letter-spacing: .01em;
+}
+.newtab-search { margin-top: var(--space-5); }
+.newtab-search-row {
+  height: 50px;
+  padding-inline: var(--space-4);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+.newtab-search-input { font-size: 14px; }
+.newtab-bookmarks { margin-top: var(--space-6); }
+.newtab-bookmarks-title { margin-bottom: var(--space-3); font-weight: 600; letter-spacing: .12em; }
+.bookmark-grid { gap: var(--space-2); }
+.bookmark-tile {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: var(--radius-md);
+}
+.bookmark-tile:hover, .bookmark-tile:focus-within { border-color: var(--border-strong); }
+.bookmark-tile-mark { width: 36px; height: 36px; padding: 5px; background: var(--surface-2); border-radius: var(--radius-sm); }
+.bookmark-tile-add { background: transparent; border-style: dashed; }
+.internal-inner { width: min(800px, 90vw); padding-top: var(--space-6); }
+.internal-heading h1, .chrome-page-header h1 { font-size: var(--type-title); font-weight: 650; letter-spacing: -.025em; }
+.settings-section {
+  margin-top: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.settings-section h2 { font-size: var(--type-caption); font-weight: 650; color: var(--accent); letter-spacing: .08em; }
+.settings-row { min-height: 46px; gap: var(--space-4); }
+.settings-section > .settings-row + .settings-row { border-top: 1px solid var(--border); }
+.settings-row > span { min-width: 0; }
+.settings-row strong { font-size: var(--type-body); font-weight: 550; }
+.settings-row small { font-size: var(--type-label); line-height: 1.45; }
+.secondary-btn, .segmented, .engine-select { border-radius: var(--radius-sm); }
+.secondary-btn { min-height: var(--control-h); font-size: var(--type-label); color: var(--text); background: var(--surface-2); }
+.segmented { background: var(--field); }
+.segmented button.is-on { background: var(--tab-selected); color: var(--text); box-shadow: var(--shadow-sm); }
+.segmented button { font-size: var(--type-label); }
+.chrome-card, .chrome-empty-state,
+.browser-menu, .tab-menu, .downloads-panel, .bookmark-menu, .bookmark-dialog,
+.password-dialog, .confirm-dialog, .palette, .update-notice, .vault-body {
+  border-radius: var(--radius-lg);
+}
+.chrome-search-field { border-radius: var(--radius-md); background: var(--field); }
+.chrome-page-actions, .chrome-page-action { border-radius: var(--radius-sm); }
+.browser-menu, .tab-menu, .downloads-panel, .bookmark-menu, .palette {
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+}
+.menu-item, .palette-item, .bookmark-menu-item,
+.newtab-suggestion, .omnibox-suggestion { border-radius: var(--radius-sm); }
+.shield-switch[aria-checked="true"]::after { background: var(--on-accent); }
+/* Visible keyboard focus, including controls that previously only changed color. */
+button:focus-visible, [role="tab"]:focus-visible, a:focus-visible, select:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+:where(button, select):disabled { opacity: .48; }
+@media (max-width: 560px) {
+  .settings-section { padding-inline: var(--space-3); }
+  .settings-section .settings-row { flex-wrap: wrap; }
+  .settings-section .settings-row > span { flex-basis: 100%; }
+  .brand { font-size: 24px; }
+  .brand-icon { width: 32px; height: 32px; }
+}

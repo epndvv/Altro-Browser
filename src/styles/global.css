@@ -13,7 +13,7 @@ body,
 
 body {
   font-family: var(--font);
-  font-size: 13px;
+  font-size: var(--type-body);
   background: transparent;
   color: var(--text);
   overflow: hidden;
@@ -50,7 +50,7 @@ input {
   background: var(--accent-soft);
 }
 
-/* Без ярких колец: фокус показывают сами компоненты (фон/граница). */
+/* Inputs use component focus-within; keyboard controls use the design-system ring. */
 :focus-visible {
   outline: none;
 }

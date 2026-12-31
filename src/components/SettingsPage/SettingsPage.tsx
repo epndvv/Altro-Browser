@@ -86,7 +86,7 @@ export function SettingsPage() {
           <div class="settings-row">
             <span>
               <strong>Тема</strong>
-              <small>Только нейтральные тона</small>
+              <small>Altro Layer · дневная или ночная палитра</small>
             </span>
             <div class="segmented">
               <button

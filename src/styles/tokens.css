@@ -1,68 +1,57 @@
+/* Altro Layer — visual foundations. Shared by browser chrome and internal pages. */
 :root {
   color-scheme: dark;
-
-  /* Спокойные нейтральные тона: слои хрома разделены, акцент один. */
-  --bg: #17191c;
-  --surface: #1e2126;
-  --surface-2: #191c20;
-  --elevated: #242830;
-  --hover: rgba(255, 255, 255, 0.05);
-  --active: rgba(125, 150, 173, 0.14);
-  --border: #30343b;
-  --border-strong: #3d434c;
-  --text: #e6e8eb;
-  --muted: #a8afb8;
-  --faint: #959ca6;
-  --accent: #7d96ad;
-  --accent-soft: rgba(125, 150, 173, 0.16);
-  --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.42);
-
-  /* 40px tab strip + 44px toolbar. Должно совпадать с CHROME_H в Rust. */
+  --bg: light-dark(#f3f5fa, #0d111b);
+  --surface: light-dark(#ffffff, #151b28);
+  --surface-2: light-dark(#e9edf5, #101522);
+  --elevated: light-dark(#f8faff, #1d2738);
+  --hover: light-dark(#e9eef8, #ffffff0d);
+  --active: light-dark(#e0e8ff, #738cff24);
+  --border: light-dark(#dce2ed, #2b3547);
+  --border-strong: light-dark(#b9c5d9, #465571);
+  --text: light-dark(#182338, #f0f3fa);
+  --muted: light-dark(#4a5870, #abb8cc);
+  --faint: light-dark(#5c6980, #8e9db5);
+  --accent: light-dark(#345ac9, #9aafff);
+  --accent-soft: light-dark(#345ac91c, #9aafff24);
+  --on-accent: light-dark(#ffffff, #111b35);
+  --danger: light-dark(#a6313b, #ff9aab);
+  --success: light-dark(#176b53, #62d7ac);
+  --chrome-panel: var(--surface);
+  --chrome-strip: var(--surface-2);
+  --field: light-dark(#f1f4fa, #101725);
+  --tab-selected: light-dark(#ffffff, #253149);
+  --shadow-sm: 0 2px 6px light-dark(#1727470c, #00000028);
+  --shadow-lg: 0 16px 40px light-dark(#17274724, #00000065);
+  --glow: light-dark(#4165df0a, #3959be17);
+  --focus-ring: var(--accent);
+  /* Keep the native Rust window layout contract: 40 + 44 = 84. */
+  --tabbar-h: 40px;
+  --toolbar-h: 44px;
   --chrome-h: 84px;
+  --radius-xs: 6px;
   --radius-sm: 8px;
-  --radius-lg: 12px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --control-h: 32px;
   --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-mono: "Cascadia Mono", Consolas, monospace;
+  --type-caption: 11px;
+  --type-body: 13px;
+  --type-label: 12px;
+  --type-title: 24px;
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --dur: 140ms;
 }
-
 @media (prefers-color-scheme: light) {
-  :root:not([data-theme]) {
-    color-scheme: light;
-
-    --bg: #f4f5f6;
-    --surface: #ffffff;
-    --surface-2: #eceff2;
-    --elevated: #f8fafb;
-    --hover: rgba(32, 36, 42, 0.04);
-    --active: rgba(95, 120, 145, 0.1);
-    --border: #d9dee3;
-    --border-strong: #c3cad2;
-    --text: #20242a;
-    --muted: #5e6772;
-    --faint: #626b76;
-    --accent: #5f7891;
-    --accent-soft: rgba(95, 120, 145, 0.12);
-    --shadow-lg: 0 10px 24px rgba(16, 24, 40, 0.1);
-  }
+  :root:not([data-theme]) { color-scheme: light; }
 }
-
-:root[data-theme="light"] {
-  color-scheme: light;
-
-  --bg: #f4f5f6;
-  --surface: #ffffff;
-  --surface-2: #eceff2;
-  --elevated: #f8fafb;
-  --hover: rgba(32, 36, 42, 0.04);
-  --active: rgba(95, 120, 145, 0.1);
-  --border: #d9dee3;
-  --border-strong: #c3cad2;
-  --text: #20242a;
-  --muted: #5e6772;
-  --faint: #626b76;
-  --accent: #5f7891;
-  --accent-soft: rgba(95, 120, 145, 0.12);
-  --shadow-lg: 0 10px 24px rgba(16, 24, 40, 0.1);
-}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }

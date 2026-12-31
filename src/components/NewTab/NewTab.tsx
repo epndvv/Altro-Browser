@@ -141,6 +141,8 @@ export function NewTab() {
             <span>ALTRO</span>
           </div>
 
+          <p class="newtab-tagline">Браузер, который не мешает.</p>
+
           <form
             class="newtab-search"
             onSubmit={(event) => {
